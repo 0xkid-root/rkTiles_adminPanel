@@ -13,11 +13,8 @@ import { ProductsView } from '@/components/admin/products/products-view';
 import { InventoryView } from '@/components/admin/inventory/inventory-view';
 import { DealersView } from '@/components/admin/dealers/dealers-view';
 import { DealerDetailView } from '@/components/admin/dealers/dealer-detail-view';
-import {
-  CartActivity,
-  WebsiteContent,
-  Profile,
-} from '@/components/admin/admin-extras';
+import { CartActivityView } from '@/components/admin/dealer-cart-activity/cart-activity-view';
+import { WebsiteContent, Profile } from '@/components/admin/admin-extras';
 
 export default function AdminApp() {
   return (
@@ -90,7 +87,7 @@ function AdminPage({ route }: { route: string[] }) {
     case 'dealers':
       return id ? <DealerDetailView id={id} /> : <DealersView />;
     case 'dealer-cart-activity':
-      return <CartActivity data={data} />;
+      return <CartActivityView />;
     case 'website-content':
       return <WebsiteContent data={data} update={update} />;
     case 'profile':
