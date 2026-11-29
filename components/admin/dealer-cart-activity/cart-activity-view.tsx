@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowUpRight, ClipboardList, Package, ShieldCheck, Tag, Users } from 'lucide-react';
 import { PageHeading } from '@/components/admin/layout/page-heading';
@@ -8,7 +9,7 @@ import { StatCard } from '@/components/admin/shared/stat-card';
 import { formatDateTime } from '@/components/admin/shared/formatters';
 import { ApiError } from '@/lib/http';
 import { dealerCartActivityService, type DealerCartActivity } from '@/services/dealer-cart-activity';
-import { DealerCartDetailModal } from './dealer-cart-detail-modal';
+
 import { CART_ACTIVITY_QUERY_KEY } from './constants';
 
 const DEFAULT_PAGE_SIZE = 10;
@@ -35,7 +36,6 @@ function dealerName(d: DealerCartActivity['dealer']): string {
 export function CartActivityView() {
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(DEFAULT_PAGE_SIZE);
-  const [detailDealerId, setDetailDealerId] = useState<string | null>(null);
 
   const listQuery = useQuery({
     queryKey: [...CART_ACTIVITY_QUERY_KEY, 'list', { page, limit }],
@@ -158,15 +158,13 @@ export function CartActivityView() {
                       <td>{(row.distinctCategories ?? []).join(' · ') || EMPTY}</td>
                       <td>{formatDateTime(row.cartLastUpdated)}</td>
                       <td>
-                        <button
-                          type="button"
+                        <Link
                           className="text-link"
-                          style={{ background: 'none', border: 0, cursor: 'pointer' }}
-                          onClick={() => setDetailDealerId(d._id)}
+                          href={`/admin/dealer-cart-activity/${d._id}`}
                           aria-label={`View cart details for ${dealerName(d)}`}
                         >
                           View details <ArrowUpRight size={13} />
-                        </button>
+                        </Link>
                       </td>
                     </tr>
                   );
@@ -228,7 +226,6 @@ export function CartActivityView() {
         </div>
       </div>
 
-      {detailDealerId && <DealerCartDetailModal dealerId={detailDealerId} onClose={() => setDetailDealerId(null)} />}
     </>
   );
 }

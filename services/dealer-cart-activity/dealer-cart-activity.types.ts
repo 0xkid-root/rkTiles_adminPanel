@@ -20,6 +20,8 @@ export interface CartProduct {
   images?: (string | null)[] | null;
   size?: string | null;
   finish?: string | null;
+  surface?: string | null;
+  color?: string | null;
   price?: number | null;
   isVisible?: boolean | null;
   isActive?: boolean | null;
