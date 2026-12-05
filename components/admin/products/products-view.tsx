@@ -14,6 +14,7 @@ import { StatusBadge } from '@/components/admin/shared/status-badge';
 import { ProductPhoto } from '@/components/admin/shared/product-photo';
 import { formatMoney } from '@/components/admin/shared/formatters';
 import { Modal } from '@/components/admin/admin-extras';
+import { AdminRefreshButton } from '@/components/admin/shared/AdminRefreshButton';
 
 interface ProductsViewProps {
   data: State;
@@ -31,9 +32,17 @@ export function ProductsView({ data }: ProductsViewProps) {
   const [selected, setSelected] = useState<Product | null>(null);
   const [modalError, setModalError] = useState('');
 
-  // 1. Fetch categories for selector dropdown & category mapping
-  const { data: categories = [] } = useQuery({
-    queryKey: ['categories'],
+  // 1. Fetch categories for selector dropdown & category mapping.
+  //    Separate key ['categories','options'] isolates this {id,name}[] shape from
+  //    CategoriesView's ['categories','list']; both share the ['categories'] root.
+  const {
+    data: categories = [],
+    isLoading: isCategoriesOptionsLoading,
+    isError: isCategoriesOptionsError,
+    error: categoriesOptionsError,
+    refetch: refetchCategoriesOptions,
+  } = useQuery({
+    queryKey: ['categories', 'options'],
     queryFn: async () => {
       const res = await categoryService.getAll();
       return (res?.data || []).map((cat: any) => ({
@@ -43,8 +52,10 @@ export function ProductsView({ data }: ProductsViewProps) {
     },
   });
 
-  // 2. Fetch live products via React Query
-  const { data: products = [], isLoading } = useQuery({
+  // 2. Fetch live products via React Query.
+  //    productService.getAll retrieves ALL pages (backend max 100/page) so nothing
+  //    is silently omitted past 100; filters below remain client-side and preserved.
+  const { data: products = [], isLoading, isFetching, isError, error, refetch } = useQuery({
     queryKey: ['products'],
     queryFn: async () => {
       const res = await productService.getAll({ limit: 100 });
@@ -91,7 +102,11 @@ export function ProductsView({ data }: ProductsViewProps) {
       return productService.create(payload);
     },
     onSuccess: (res, variables) => {
+      // Product mutations -> Products + Categories + Inventory + Dashboard.
       queryClient.invalidateQueries({ queryKey: ['products'] });
+      queryClient.invalidateQueries({ queryKey: ['categories'] });
+      queryClient.invalidateQueries({ queryKey: ['inventory'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       setEditing(false);
       setModalError('');
       const backendMessage = res?.message || (variables.isEditing ? 'Product updated' : 'Product created');
@@ -108,7 +123,11 @@ export function ProductsView({ data }: ProductsViewProps) {
   const deleteMutation = useMutation({
     mutationFn: (id: string) => productService.delete(id),
     onSuccess: (res) => {
+      // Product mutations -> Products + Categories + Inventory + Dashboard.
       queryClient.invalidateQueries({ queryKey: ['products'] });
+      queryClient.invalidateQueries({ queryKey: ['categories'] });
+      queryClient.invalidateQueries({ queryKey: ['inventory'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       toast.success(res?.message || 'Product removed successfully');
     },
     onError: (err: any) => {
@@ -121,7 +140,11 @@ export function ProductsView({ data }: ProductsViewProps) {
     mutationFn: ({ id, isVisible }: { id: string; isVisible: boolean }) =>
       productService.updateVisibility(id, isVisible),
     onSuccess: (res) => {
+      // Product mutations -> Products + Categories + Inventory + Dashboard.
       queryClient.invalidateQueries({ queryKey: ['products'] });
+      queryClient.invalidateQueries({ queryKey: ['categories'] });
+      queryClient.invalidateQueries({ queryKey: ['inventory'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       toast.success(res?.message || 'Product visibility updated');
     },
     onError: (err: any) => {
@@ -213,17 +236,44 @@ export function ProductsView({ data }: ProductsViewProps) {
         title="Products"
         description="Manage your tile catalogue, product visibility and availability."
         action={
-          <button
-            className="primary-button"
-            onClick={() => {
-              setModalError('');
-              setEditing(null);
-            }}
-          >
-            <Plus size={16} /> Add product
-          </button>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <AdminRefreshButton queryKeys={[['products'], ['categories']]} />
+            <button
+              className="primary-button"
+              onClick={() => {
+                setModalError('');
+                setEditing(null);
+              }}
+            >
+              <Plus size={16} /> Add product
+            </button>
+          </div>
         }
       />
+
+      {isError && !isLoading && (
+        <div className="form-error" role="alert" style={{ marginBottom: 16, display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span style={{ flex: 1 }}>
+            {error instanceof ApiError ? (error.message || 'Could not load products.') : 'Could not load products.'}
+          </span>
+          <button type="button" className="secondary-button compact" onClick={() => refetch()}>
+            Retry
+          </button>
+        </div>
+      )}
+
+      {isCategoriesOptionsError && !isCategoriesOptionsLoading && (
+        <div className="form-error" role="alert" style={{ marginBottom: 16, display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span style={{ flex: 1 }}>
+            {categoriesOptionsError instanceof ApiError
+              ? (categoriesOptionsError.message || 'Could not load category options.')
+              : 'Could not load category options.'}
+          </span>
+          <button type="button" className="secondary-button compact" onClick={() => refetchCategoriesOptions()}>
+            Retry
+          </button>
+        </div>
+      )}
 
       <section className="panel content-panel">
         <div className="list-toolbar product-toolbar">
@@ -306,7 +356,6 @@ export function ProductsView({ data }: ProductsViewProps) {
                   <td>
                     <button
                       className="text-link"
-                      style={{ fontSize: '0.85rem' }}
                       onClick={(e) => {
                         e.stopPropagation();
                         toggleVisibilityMutation.mutate({ id: p.id, isVisible: !p.published });
@@ -352,7 +401,7 @@ export function ProductsView({ data }: ProductsViewProps) {
 
         <div className="table-footer">
           Showing <strong>{filtered.length}</strong> of {displayProducts.length} products{' '}
-          {isLoading && <span style={{ opacity: 0.6 }}>(Syncing...)</span>}
+          {(isLoading || isFetching) && <span style={{ opacity: 0.6 }}>(Syncing...)</span>}
           <span>
             <SlidersHorizontal size={14} /> Filters apply instantly
           </span>

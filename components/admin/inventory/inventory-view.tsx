@@ -8,6 +8,7 @@ import { PageHeading } from '@/components/admin/layout/page-heading';
 import { StatCard } from '@/components/admin/shared/stat-card';
 import { StatusBadge } from '@/components/admin/shared/status-badge';
 import { Modal } from '@/components/admin/admin-extras';
+import { AdminRefreshButton } from '@/components/admin/shared/AdminRefreshButton';
 import { ApiError } from '@/lib/http';
 import {
   inventoryService,
@@ -120,8 +121,10 @@ export function InventoryView() {
       return inventoryService.adjustStock(productId, { adjustmentType, quantity, reason });
     },
     onSuccess: (res) => {
+      // Inventory mutations -> Inventory + Products + Dashboard.
       queryClient.invalidateQueries({ queryKey: ['inventory'] });
       queryClient.invalidateQueries({ queryKey: ['products'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       setAdjusting(null);
       setFormError('');
       toast.success(res?.message || 'Stock updated');
@@ -188,6 +191,7 @@ export function InventoryView() {
         eyebrow="RK TILES ADMIN"
         title="Inventory / Stock"
         description="Manage central stock levels, low-stock alerts, and the adjustment audit trail."
+        action={<AdminRefreshButton queryKeys={[['inventory']]} />}
       />
 
       <div className="stats-grid inventory-stats">
@@ -220,9 +224,25 @@ export function InventoryView() {
         />
       </div>
 
+      {summaryQuery.isError && (
+        <div className="form-error" role="alert" style={{ marginBottom: 16, display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span style={{ flex: 1 }}>
+            {summaryQuery.error instanceof ApiError ? summaryQuery.error.message : 'Could not load inventory summary.'}
+          </span>
+          <button type="button" className="secondary-button compact" onClick={() => summaryQuery.refetch()}>
+            Retry
+          </button>
+        </div>
+      )}
+
       {listQuery.isError && (
-        <div className="form-error" role="alert" style={{ marginBottom: 16 }}>
-          {listQuery.error instanceof ApiError ? listQuery.error.message : 'Could not load inventory.'}
+        <div className="form-error" role="alert" style={{ marginBottom: 16, display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span style={{ flex: 1 }}>
+            {listQuery.error instanceof ApiError ? listQuery.error.message : 'Could not load inventory.'}
+          </span>
+          <button type="button" className="secondary-button compact" onClick={() => listQuery.refetch()}>
+            Retry
+          </button>
         </div>
       )}
 
@@ -413,10 +433,15 @@ export function InventoryView() {
               </span>
             </div>
             {historyQuery.isError && (
-              <div className="form-error" role="alert">
-                {historyQuery.error instanceof ApiError
-                  ? historyQuery.error.message
-                  : 'Could not load stock history.'}
+              <div className="form-error" role="alert" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span style={{ flex: 1 }}>
+                  {historyQuery.error instanceof ApiError
+                    ? historyQuery.error.message
+                    : 'Could not load stock history.'}
+                </span>
+                <button type="button" className="secondary-button compact" onClick={() => historyQuery.refetch()}>
+                  Retry
+                </button>
               </div>
             )}
             <div className="table-scroll">

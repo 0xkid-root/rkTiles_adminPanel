@@ -78,6 +78,9 @@ export function EditDealerForm({
     mutationFn: (payload: UpdateDealerPayload) => dealerService.updateDealer(dealer._id, payload),
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: DEALERS_QUERY_KEY });
+      // Dealer mutations -> Dealers + Dashboard + Dealer Cart Activity.
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['dealer-cart-activity'] });
       const message = res?.message || 'Dealer updated successfully';
       toast.success(message);
       onSaved?.(message);

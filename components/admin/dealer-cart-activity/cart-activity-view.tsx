@@ -11,6 +11,7 @@ import { ApiError } from '@/lib/http';
 import { dealerCartActivityService, type DealerCartActivity } from '@/services/dealer-cart-activity';
 
 import { CART_ACTIVITY_QUERY_KEY } from './constants';
+import { AdminRefreshButton } from '@/components/admin/shared/AdminRefreshButton';
 
 const DEFAULT_PAGE_SIZE = 10;
 const COLUMN_COUNT = 8;
@@ -60,6 +61,7 @@ export function CartActivityView() {
         eyebrow="RK TILES ADMIN"
         title="Dealer cart activity"
         description="Monitor products dealers are exploring. These are not orders or sales."
+        action={<AdminRefreshButton queryKeys={[[...CART_ACTIVITY_QUERY_KEY]]} />}
       />
 
       <div className="stats-grid cart-stats">

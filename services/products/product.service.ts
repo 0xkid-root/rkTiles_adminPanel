@@ -6,14 +6,60 @@ import type {
   UpdateProductPayload,
 } from './product.types';
 
+/** Backend GET /products paginated envelope. */
+export interface ProductListResponse extends ApiResponse<BackendProduct[]> {
+  pagination?: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
+const PRODUCT_PAGE_SIZE = 100; // backend maxLimit for GET /products
+
 export const productService = {
   /**
-   * Get all products with filters & pagination (Admin/Public).
+   * Get products with filters (Admin/Public).
+   *
+   * Pagination:
+   *  - If `params.page` is provided, returns exactly that single page (backend contract preserved).
+   *  - Otherwise retrieves EVERY page using the backend `pagination` metadata
+   *    (page 1..totalPages, `limit` default 100 = backend max) and concatenates `data`.
+   *    No products are silently omitted when total exceeds `limit`.
+   *    Requests are sequential, each page requested once (no duplicates, no infinite loop).
    */
   async getAll(params?: ProductQueryParams): Promise<ApiResponse<BackendProduct[]>> {
-    return httpClient.get<ApiResponse<BackendProduct[]>>('/products', {
-      params: params as Record<string, string | number | boolean | undefined | null>,
-    });
+    const { page: requestedPage, limit, ...rest } = params ?? {};
+    const safeLimit = Math.min(Math.max(1, limit ?? PRODUCT_PAGE_SIZE), PRODUCT_PAGE_SIZE);
+
+    // Single explicitly-requested page -> preserve original one-request behavior.
+    if (requestedPage !== undefined) {
+      return httpClient.get<ApiResponse<BackendProduct[]>>('/products', {
+        params: { ...rest, page: requestedPage, limit: safeLimit } as Record<string, string | number | boolean | undefined | null>,
+      });
+    }
+
+    // Fetch all pages.
+    const collected: BackendProduct[] = [];
+    let page = 1;
+    let totalPages = 1;
+    let success = true;
+    let message: string | undefined;
+
+    do {
+      const res = await httpClient.get<ProductListResponse>('/products', {
+        params: { ...rest, page, limit: safeLimit } as Record<string, string | number | boolean | undefined | null>,
+      });
+      success = res?.success ?? success;
+      message = res?.message ?? message;
+      const chunk = Array.isArray(res?.data) ? res.data : [];
+      collected.push(...chunk);
+      totalPages = Math.max(1, res?.pagination?.totalPages ?? 1);
+      page += 1;
+    } while (page <= totalPages);
+
+    return { success, message, data: collected };
   },
 
   /**

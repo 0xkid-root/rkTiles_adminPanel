@@ -12,21 +12,25 @@ import { PageHeading } from '@/components/admin/layout/page-heading';
 import { StatusBadge } from '@/components/admin/shared/status-badge';
 import { formatDate } from '@/components/admin/shared/formatters';
 import { Modal } from '@/components/admin/admin-extras';
+import { AdminRefreshButton } from '@/components/admin/shared/AdminRefreshButton';
 
 interface CategoriesViewProps {
   data: State;
   update: (fn: (s: State) => State) => void;
 }
 
-export function CategoriesView({ data }: CategoriesViewProps) {
+export function CategoriesView(_props: CategoriesViewProps) {
   const queryClient = useQueryClient();
   const [query, setQuery] = useState('');
   const [editing, setEditing] = useState<Category | null | false>(false);
   const [modalError, setModalError] = useState('');
 
-  // 1. React Query fetch with automatic caching, deduplication & zero infinite loops
-  const { data: categories = [], isLoading } = useQuery({
-    queryKey: ['categories'],
+  // 1. React Query fetch with automatic caching, deduplication & zero infinite loops.
+  //    Categories list uses its own key ['categories','list'] (full Category shape);
+  //    the Products page uses ['categories','options'] — both under the ['categories'] root
+  //    so invalidating ['categories'] refreshes both, but their caches are isolated.
+  const { data: categories = [], isLoading, isError, error, refetch } = useQuery({
+    queryKey: ['categories', 'list'],
     queryFn: async () => {
       const res = await categoryService.getAll();
       const list = res?.data || [];
@@ -38,6 +42,7 @@ export function CategoriesView({ data }: CategoriesViewProps) {
         image: cat.image || productImage(0),
         active: cat.isActive ?? true,
         created: cat.createdAt ? cat.createdAt.slice(0, 10) : new Date().toISOString().slice(0, 10),
+        productCount: typeof cat.productCount === 'number' ? cat.productCount : 0,
       }));
     },
   });
@@ -59,7 +64,10 @@ export function CategoriesView({ data }: CategoriesViewProps) {
       return categoryService.create(payload);
     },
     onSuccess: (res, variables) => {
+      // Category mutations -> Categories + Products + Dashboard.
       queryClient.invalidateQueries({ queryKey: ['categories'] });
+      queryClient.invalidateQueries({ queryKey: ['products'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       setEditing(false);
       setModalError('');
       // Use actual backend message instead of hardcoding
@@ -78,7 +86,10 @@ export function CategoriesView({ data }: CategoriesViewProps) {
     mutationFn: ({ id, active }: { id: string; active: boolean }) =>
       categoryService.updateStatus(id, active),
     onSuccess: (res) => {
+      // Category mutations -> Categories + Products + Dashboard.
       queryClient.invalidateQueries({ queryKey: ['categories'] });
+      queryClient.invalidateQueries({ queryKey: ['products'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       // Use actual backend message
       toast.success(res?.message || 'Category status updated successfully');
     },
@@ -91,17 +102,30 @@ export function CategoriesView({ data }: CategoriesViewProps) {
   const deleteMutation = useMutation({
     mutationFn: (id: string) => categoryService.delete(id),
     onSuccess: (res) => {
+      // Category mutations -> Categories + Products + Dashboard.
+      // Refresh category + product queries; backend re-attaches counts & unlinks products.
       queryClient.invalidateQueries({ queryKey: ['categories'] });
-      // Use actual backend message
-      toast.success(res?.message || 'Category removed successfully');
+      queryClient.invalidateQueries({ queryKey: ['products'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+
+      // Backend returns { success, message, data: { softDeleted, message } }.
+      const payload = (res?.data ?? {}) as { softDeleted?: boolean; message?: string };
+      const softDeleted = Boolean(payload.softDeleted);
+      const message =
+        res?.message ??
+        payload.message ??
+        (softDeleted
+          ? 'Category has associated products, so it was deactivated instead of deleted.'
+          : 'Category deleted successfully');
+      toast.success(message);
     },
     onError: (err: any) => {
       toast.error(err?.message || 'Could not delete category');
     },
   });
 
-  // Fallback to local data if cache is empty or loading
-  const displayList = categories.length > 0 ? categories : data.categories;
+  // No dummy fallback: show only real backend data. Empty list -> empty state; error -> error state.
+  const displayList = categories;
   const filteredList = displayList.filter((c) =>
     `${c.name} ${c.description}`.toLowerCase().includes(query.toLowerCase())
   );
@@ -135,12 +159,9 @@ export function CategoriesView({ data }: CategoriesViewProps) {
   };
 
   const removeCategory = (category: Category) => {
-    const count = data.products.filter((p) => p.categoryId === category.id).length;
-    if (count) {
-      toast.warning(`Cannot delete “${category.name}”: ${count} product${count === 1 ? ' is' : 's are'} assigned.`);
-      return;
-    }
-    if (!confirm(`Delete ${category.name}? This cannot be undone.`)) return;
+    // No frontend dummy-data guard. The backend decides hard vs soft delete
+    // based on actual linked products in the database.
+    if (!confirm(`Delete ${category.name}? If it has linked products it will be deactivated instead of permanently removed.`)) return;
     deleteMutation.mutate(category.id);
   };
 
@@ -151,17 +172,31 @@ export function CategoriesView({ data }: CategoriesViewProps) {
         title="Categories"
         description="Organize your collections and control what appears on your website."
         action={
-          <button
-            className="primary-button"
-            onClick={() => {
-              setModalError('');
-              setEditing(null);
-            }}
-          >
-            <Plus size={16} /> Create category
-          </button>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <AdminRefreshButton queryKeys={[['categories']]} />
+            <button
+              className="primary-button"
+              onClick={() => {
+                setModalError('');
+                setEditing(null);
+              }}
+            >
+              <Plus size={16} /> Create category
+            </button>
+          </div>
         }
       />
+
+      {isError && !isLoading && (
+        <div className="form-error" role="alert" style={{ marginBottom: 16, display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span style={{ flex: 1 }}>
+            {error instanceof ApiError ? (error.message || 'Could not load categories.') : 'Could not load categories.'}
+          </span>
+          <button type="button" className="secondary-button compact" onClick={() => refetch()}>
+            Retry
+          </button>
+        </div>
+      )}
 
       <section className="panel content-panel">
         <div className="list-toolbar">
@@ -169,6 +204,7 @@ export function CategoriesView({ data }: CategoriesViewProps) {
             <strong>{displayList.length} collections</strong>
             <span> · {displayList.filter((c) => c.active).length} active</span>
             {isLoading && <span style={{ marginLeft: 8, opacity: 0.6 }}>(Syncing...)</span>}
+            {isError && <span style={{ marginLeft: 8, opacity: 0.6 }}>(Sync failed)</span>}
           </div>
           <label className="inline-search">
             <Search size={15} />
@@ -201,7 +237,7 @@ export function CategoriesView({ data }: CategoriesViewProps) {
                 <div className="category-title">
                   <h3>{c.name}</h3>
                   <span>
-                    {data.products.filter((p) => p.categoryId === c.id).length} products
+                    {c.productCount ?? 0} products
                   </span>
                 </div>
                 <p>{c.description}</p>
@@ -239,7 +275,10 @@ export function CategoriesView({ data }: CategoriesViewProps) {
             </article>
           ))}
         </div>
-        {filteredList.length === 0 && (
+        {!isLoading && !isError && categories.length === 0 && (
+          <div className="empty-state">No categories yet.</div>
+        )}
+        {!isLoading && !isError && categories.length > 0 && filteredList.length === 0 && (
           <div className="empty-state">No categories match your search.</div>
         )}
       </section>

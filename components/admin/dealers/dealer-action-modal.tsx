@@ -117,6 +117,9 @@ export function DealerActionModal({ dealer, action, onClose, onSuccess, onDelete
         // Refresh the affected dealer data (list + detail).
         queryClient.invalidateQueries({ queryKey: DEALERS_QUERY_KEY });
       }
+      // Dealer mutations -> Dealers + Dashboard + Dealer Cart Activity.
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['dealer-cart-activity'] });
       onClose();
     },
     onError: (err) => {
@@ -131,34 +134,34 @@ export function DealerActionModal({ dealer, action, onClose, onSuccess, onDelete
   return (
     <Modal title={modalTitle(action)} onClose={() => !pending && onClose()}>
       <div className="admin-form">
-        <p className="muted" style={{ fontSize: 11, color: '#5e6259', margin: 0 }}>
+        <p className="muted" style={{ fontSize: 13, color: '#5e6259', margin: 0 }}>
           <strong>{name}</strong>
           {dealer.dealerId ? ` · ${dealer.dealerId}` : ''}
         </p>
 
         {action.type === 'approval' && action.status === 'approved' && (
-          <p style={{ fontSize: 11, color: '#5e6259', margin: 0 }}>
+          <p style={{ fontSize: 13, color: '#5e6259', margin: 0 }}>
             Approve this dealer for the RK Tiles dealer network? Approval status becomes <b>approved</b> and any
             previous rejection is cleared.
           </p>
         )}
         {action.type === 'approval' && action.status === 'rejected' && (
-          <p style={{ fontSize: 11, color: '#5e6259', margin: 0 }}>
+          <p style={{ fontSize: 13, color: '#5e6259', margin: 0 }}>
             Reject this dealer application? Approval status becomes <b>rejected</b>. You can provide a reason below.
           </p>
         )}
         {action.type === 'account-status' && action.status === 'active' && (
-          <p style={{ fontSize: 11, color: '#5e6259', margin: 0 }}>
+          <p style={{ fontSize: 13, color: '#5e6259', margin: 0 }}>
             Activate this dealer account? Account status becomes <b>active</b> and the dealer can sign in.
           </p>
         )}
         {action.type === 'account-status' && action.status === 'suspended' && (
-          <p style={{ fontSize: 11, color: '#5e6259', margin: 0 }}>
+          <p style={{ fontSize: 13, color: '#5e6259', margin: 0 }}>
             Suspend this dealer account? Account status becomes <b>suspended</b> and the dealer is deactivated.
           </p>
         )}
         {action.type === 'verification' && (
-          <p style={{ fontSize: 11, color: '#5e6259', margin: 0 }}>
+          <p style={{ fontSize: 13, color: '#5e6259', margin: 0 }}>
             Update verification progress. This does <b>not</b> change approval status or account status.
           </p>
         )}

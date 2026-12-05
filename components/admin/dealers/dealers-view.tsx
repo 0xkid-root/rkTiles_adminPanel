@@ -29,6 +29,7 @@ import {
   type VerificationStatus,
 } from '@/services/dealers';
 import { DealerActionModal, type DealerAction } from './dealer-action-modal';
+import { AdminRefreshButton } from '@/components/admin/shared/AdminRefreshButton';
 import {
   DEALERS_QUERY_KEY,
   DEFAULT_PAGE_SIZE,
@@ -111,10 +112,15 @@ export function DealersView() {
         title="Dealers"
         description="Review applications and manage your registered dealer network."
         action={
-          <span className="status neutral" style={{ height: 30 }}>
-            <i />
-            {listQuery.isFetching ? 'Refreshing…' : `${total} dealer${total === 1 ? '' : 's'}`}
-          </span>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <AdminRefreshButton
+              queryKeys={[[...DEALERS_QUERY_KEY], ['dashboard'], ['dealer-cart-activity']]}
+            />
+            <span className="status neutral" style={{ height: 30 }}>
+              <i />
+              {listQuery.isFetching ? 'Refreshing…' : `${total} dealer${total === 1 ? '' : 's'}`}
+            </span>
+          </div>
         }
       />
 

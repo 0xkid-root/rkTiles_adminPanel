@@ -1,6 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useEffect, useState, useCallback, useMemo } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { authService, type AdminUser, type LoginCredentials } from '@/services/auth';
 import { ApiError } from '@/lib/http';
 
@@ -22,8 +23,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isLoggingIn, setIsLoggingIn] = useState<boolean>(false);
   const [isLoggingOut, setIsLoggingOut] = useState<boolean>(false);
+  // AuthProvider is rendered inside ReactQueryProvider, so a client is available.
+  const queryClient = useQueryClient();
 
-  // Restore authenticated session via /auth/me
+  // Restore authenticated session via /auth/me.
+  // NOTE: this is an ordinary profile/session refresh — it intentionally does NOT clear the query cache.
   const refreshUser = useCallback(async (): Promise<AdminUser | null> => {
     try {
       const res = await authService.getCurrentUser();
@@ -51,12 +55,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           if (currentUser && currentUser.role === 'admin') {
             setUser(currentUser);
           } else {
+            // Failed/!admin authentication: drop any cached user data from a prior session.
             setUser(null);
+            queryClient.clear();
           }
         }
       } catch {
         if (mounted) {
           setUser(null);
+          queryClient.clear();
         }
       } finally {
         if (mounted) {
@@ -70,7 +77,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [queryClient]);
 
   const login = useCallback(async (credentials: LoginCredentials): Promise<AdminUser> => {
     setIsLoggingIn(true);
@@ -80,12 +87,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!admin) {
         throw new ApiError('Invalid response from login server', 500);
       }
+      // New authenticated session: clear any cached data from a previous session before entering.
+      queryClient.clear();
       setUser(admin);
       return admin;
+    } catch (err) {
+      // Failed authentication: ensure no stale/user-specific cache is exposed.
+      queryClient.clear();
+      setUser(null);
+      throw err;
     } finally {
       setIsLoggingIn(false);
     }
-  }, []);
+  }, [queryClient]);
 
   const logout = useCallback(async (): Promise<void> => {
     setIsLoggingOut(true);
@@ -96,8 +110,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setUser(null);
       setIsLoggingOut(false);
+      // Drop all cached user-specific data so the next session cannot see it.
+      queryClient.clear();
     }
-  }, []);
+  }, [queryClient]);
 
   const value = useMemo<AuthContextType>(
     () => ({

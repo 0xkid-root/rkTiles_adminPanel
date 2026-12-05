@@ -197,7 +197,7 @@ function DealerDetailContent({
 
         <section className="panel detail-panel">
           <h2>Status &amp; approval</h2>
-          <p className="muted" style={{ fontSize: 9, color: '#92938b', margin: '5px 0 0' }}>
+          <p className="muted" style={{ fontSize: 12, color: '#92938b', margin: '5px 0 0' }}>
             Approval, account status and verification are independent.
           </p>
 
@@ -224,7 +224,7 @@ function DealerDetailContent({
           </div>
 
           <h3 className="subsection-title">VERIFICATION REMARKS</h3>
-          <p style={{ fontSize: 11, color: '#5c6058', margin: 0, whiteSpace: 'pre-wrap' }}>
+          <p style={{ fontSize: 13, color: '#5c6058', margin: 0, whiteSpace: 'pre-wrap' }}>
             {nullable(dealer.verificationRemarks, 'No remarks')}
           </p>
 
@@ -237,7 +237,7 @@ function DealerDetailContent({
           </div>
 
           <h3 className="subsection-title">APPROVAL EMAIL</h3>
-          <p className="muted" style={{ fontSize: 9, color: '#92938b', margin: '5px 0 8px' }}>
+          <p className="muted" style={{ fontSize: 12, color: '#92938b', margin: '5px 0 8px' }}>
             Email delivery is tracked separately; a failed email does not change approval status.
           </p>
           <div className="detail-grid dealer-fields">

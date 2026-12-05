@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 
-export type Category = { id: string; name: string; slug: string; description: string; image: string; active: boolean; created: string }
+export type Category = { id: string; name: string; slug: string; description: string; image: string; active: boolean; created: string; productCount?: number }
 export type Product = { id: string; name: string; sku: string; categoryId: string; size: string; finish: string; surface: string; color: string; price: number; stock: number; threshold: number; image: string; featured: boolean; published: boolean; active: boolean; description: string; updated: string }
 export type Dealer = { id: string; business: string; owner: string; email: string; mobile: string; city: string; state: string; registered: string; status: 'Pending' | 'Approved' | 'Rejected' | 'Suspended'; address: string; gst: string; cart: { productId: string; quantity: number }[] }
 export type State = { categories: Category[]; products: Product[]; dealers: Dealer[]; adjustments: { id: string; product: string; type: string; quantity: number; reason: string; date: string }[]; content: { promo: boolean; gallery: boolean; featuredIds: string[]; categoryOrder: string[] } }
