@@ -10,6 +10,7 @@ import {
   dealerService,
   VERIFICATION_STATUSES,
   type AccountStatus,
+  type ApprovalEmailStatus,
   type Dealer,
   type DealerApprovalStatus,
   type VerificationStatus,
@@ -29,6 +30,20 @@ interface DealerActionModalProps {
   onSuccess?: (message?: string) => void;
   /** Called after a successful delete (e.g. navigate back to the list). */
   onDeleted?: () => void;
+}
+
+/**
+ * Report approval-email delivery separately from the approval result.
+ * Approval email is only attempted on a pending -> approved transition; a failed
+ * email is a warning about email only and never marks the approval as failed.
+ * Full email details (status, attempts, timestamps) are shown on dealer details.
+ */
+function notifyApprovalEmailStatus(dealer: Dealer | null): void {
+  if (!dealer) return;
+  const status = (dealer.approvalEmailStatus ?? null) as ApprovalEmailStatus | null;
+  if (status === 'failed') {
+    toast.warning('Dealer approved, but the approval email could not be sent. Approval status is unaffected.');
+  }
 }
 
 function errorMessage(err: unknown, fallback: string): string {
@@ -56,9 +71,11 @@ export function DealerActionModal({ dealer, action, onClose, onSuccess, onDelete
 
       switch (action.type) {
         case 'approval':
+          // Body: { status, remarks }. `remarks` always present (empty string
+          // keeps any existing remarks on the backend); status set by the action.
           return dealerService.updateDealerApproval(dealer._id, {
             status: action.status,
-            ...remarksPayload,
+            remarks: trimmedRemarks,
           });
         case 'account-status':
           return dealerService.updateDealerAccountStatus(dealer._id, {
@@ -75,9 +92,22 @@ export function DealerActionModal({ dealer, action, onClose, onSuccess, onDelete
       }
     },
     onSuccess: async (res) => {
-      const message = (res as { message?: string } | null)?.message || defaultSuccessMessage(action);
+      const result = res as { message?: string; data?: Dealer | null } | null;
+      const message = result?.message || defaultSuccessMessage(action);
+      // Approval outcome and approval-email delivery are independent; never mark
+      // the approval itself as failed when email delivery failed.
       toast.success(message);
       onSuccess?.(message);
+
+      // Approval email is only attempted on a pending -> approved transition;
+      // never imply email outcome for rejection, re-approval, or other actions.
+      if (
+        action.type === 'approval' &&
+        action.status === 'approved' &&
+        dealer.approvalStatus === 'pending'
+      ) {
+        notifyApprovalEmailStatus(result?.data ?? null);
+      }
 
       if (action.type === 'delete') {
         // Navigate away first so the detail query unmounts; then refresh only the list.
@@ -187,6 +217,7 @@ export function DealerActionModal({ dealer, action, onClose, onSuccess, onDelete
             className="primary-button"
             disabled={pending}
             onClick={() => {
+              if (mutation.isPending) return; // prevent duplicate submissions
               setFormError('');
               mutation.mutate();
             }}

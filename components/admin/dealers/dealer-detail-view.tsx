@@ -22,6 +22,7 @@ import { DealerActionModal, type DealerAction } from './dealer-action-modal';
 import { EditDealerForm } from './edit-dealer-form';
 import {
   DEALERS_QUERY_KEY,
+  ApprovalEmailStatusBadge,
   DealerStatusBadge,
   actorEmail,
   actorName,
@@ -173,10 +174,11 @@ function DealerDetailContent({
             </span>
           </div>
           <div className="detail-grid dealer-fields">
+            <Field label="Business name" value={nullable(dealer.businessName)} />
+            <Field label="Owner name" value={nullable(dealer.ownerName)} />
             <Field label="Email" value={nullable(dealer.email)} />
             <Field label="Mobile" value={nullable(dealer.mobile)} />
             <Field label="Alternate mobile" value={nullable(dealer.alternateMobile)} />
-            <Field label="Owner name" value={nullable(dealer.ownerName)} />
             <Field label="Business type" value={nullable(dealer.businessType)} />
             <Field label="GST number" value={nullable(dealer.gstNumber)} />
             <Field label="Role" value={nullable(dealer.role)} />
@@ -232,6 +234,22 @@ function DealerDetailContent({
             <Field label="Approved at" value={formatDealerDateTime(dealer.approvedAt)} />
             <Field label="Rejected by" value={actorName(dealer.rejectedBy)} sub={actorEmail(dealer.rejectedBy) ?? undefined} />
             <Field label="Rejected at" value={formatDealerDateTime(dealer.rejectedAt)} />
+          </div>
+
+          <h3 className="subsection-title">APPROVAL EMAIL</h3>
+          <p className="muted" style={{ fontSize: 9, color: '#92938b', margin: '5px 0 8px' }}>
+            Email delivery is tracked separately; a failed email does not change approval status.
+          </p>
+          <div className="detail-grid dealer-fields">
+            <span>
+              Approval email
+              <span style={{ marginTop: 5, display: 'block' }}>
+                <ApprovalEmailStatusBadge status={dealer.approvalEmailStatus ?? 'not_sent'} />
+              </span>
+            </span>
+            <Field label="Email attempts" value={dealer.approvalEmailAttempts == null ? null : String(dealer.approvalEmailAttempts)} />
+            <Field label="Email sent at" value={formatDealerDateTime(dealer.approvalEmailSentAt)} />
+            <Field label="Last attempt at" value={formatDealerDateTime(dealer.approvalEmailLastAttemptAt)} />
           </div>
 
           <h3 className="subsection-title">ACTIVITY</h3>

@@ -3,6 +3,7 @@
 import React from 'react';
 import type {
   AccountStatus,
+  ApprovalEmailStatus,
   ApprovalStatus,
   Dealer,
   DealerAdminActor,
@@ -113,6 +114,42 @@ export function DealerStatusBadge({ status }: { status: string | null | undefine
     <span className={`status ${tone}`}>
       <i />
       {labelize(status, 'Unknown')}
+    </span>
+  );
+}
+
+/* ------------------------- approval email status ------------------------- */
+
+const APPROVAL_EMAIL_TONES: Record<ApprovalEmailStatus, BadgeTone> = {
+  sent: 'positive',
+  failed: 'negative',
+  not_sent: 'neutral',
+};
+
+const APPROVAL_EMAIL_LABELS: Record<ApprovalEmailStatus, string> = {
+  sent: 'Sent',
+  failed: 'Failed',
+  not_sent: 'Not sent',
+};
+
+/** Label for approval-email delivery status. */
+export function approvalEmailLabel(status: ApprovalEmailStatus | string | null | undefined): string {
+  if (!status) return APPROVAL_EMAIL_LABELS.not_sent;
+  const key = status.toLowerCase();
+  return APPROVAL_EMAIL_LABELS[key as ApprovalEmailStatus] ?? labelize(status);
+}
+
+/**
+ * Badge for approval-email delivery. Independent of `approvalStatus`:
+ * a failed email never implies the dealer approval itself failed.
+ */
+export function ApprovalEmailStatusBadge({ status }: { status: ApprovalEmailStatus | string | null | undefined }) {
+  const key = (status || '').toLowerCase();
+  const tone: BadgeTone = APPROVAL_EMAIL_TONES[key as ApprovalEmailStatus] ?? 'neutral';
+  return (
+    <span className={`status ${tone}`}>
+      <i />
+      {approvalEmailLabel(status)}
     </span>
   );
 }

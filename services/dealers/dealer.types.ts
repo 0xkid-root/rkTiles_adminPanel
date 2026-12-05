@@ -20,6 +20,13 @@ export type DealerSort = 'businessName_asc' | 'businessName_desc';
 /** Approval actions supported by PATCH /admin/dealers/:id/approval. */
 export type DealerApprovalStatus = 'approved' | 'rejected';
 
+/**
+ * Approval email delivery status (independent of `approvalStatus`).
+ * Matches backend `NOTIFICATION_STATUS`. Approval itself never fails
+ * because email delivery failed; these fields track the email separately.
+ */
+export type ApprovalEmailStatus = 'not_sent' | 'sent' | 'failed';
+
 export const APPROVAL_STATUSES: ApprovalStatus[] = ['pending', 'approved', 'rejected'];
 export const ACCOUNT_STATUSES: AccountStatus[] = ['active', 'suspended'];
 export const VERIFICATION_STATUSES: VerificationStatus[] = ['unverified', 'pending', 'verified', 'rejected'];
@@ -71,6 +78,17 @@ export interface Dealer {
   approvedAt?: string | null;
   rejectedBy?: DealerAdminActor;
   rejectedAt?: string | null;
+
+  /**
+   * Approval email notification tracking (MSG91). Independent of approvalStatus;
+   * a failed email does not mean the dealer approval failed. Nullable/optional.
+   */
+  approvalEmailStatus?: ApprovalEmailStatus | null;
+  approvalEmailAttempts?: number | null;
+  approvalEmailSentAt?: string | null;
+  approvalEmailLastAttemptAt?: string | null;
+  /** Last delivery error message, if any. */
+  approvalEmailLastError?: string | null;
 
   isActive?: boolean | null;
   lastLoginAt?: string | null;
