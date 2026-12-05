@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 
-export type Category = { id: string; name: string; slug: string; description: string; image: string; active: boolean; created: string }
+export type Category = { id: string; name: string; slug: string; description: string; image: string; active: boolean; created: string; productCount?: number }
 export type Product = { id: string; name: string; sku: string; categoryId: string; size: string; finish: string; surface: string; color: string; price: number; stock: number; threshold: number; image: string; featured: boolean; published: boolean; active: boolean; description: string; updated: string }
 export type Dealer = { id: string; business: string; owner: string; email: string; mobile: string; city: string; state: string; registered: string; status: 'Pending' | 'Approved' | 'Rejected' | 'Suspended'; address: string; gst: string; cart: { productId: string; quantity: number }[] }
 export type State = { categories: Category[]; products: Product[]; dealers: Dealer[]; adjustments: { id: string; product: string; type: string; quantity: number; reason: string; date: string }[]; content: { promo: boolean; gallery: boolean; featuredIds: string[]; categoryOrder: string[] } }
@@ -19,7 +19,8 @@ export function AdminStore({children}:{children:ReactNode}) {
  const [data,setData]=useState(initialState); const [ready,setReady]=useState(false)
  useEffect(()=>{try{const saved=localStorage.getItem('rk-admin-mock-v1');if(saved)setData({...initialState,...JSON.parse(saved)})}catch{}setReady(true)},[])
  useEffect(()=>{if(ready)localStorage.setItem('rk-admin-mock-v1',JSON.stringify(data))},[data,ready])
- const value=useMemo(()=>({data,update:(fn:(s:State)=>State)=>setData(fn)}),[data])
+ const update = useMemo(() => (fn: (s: State) => State) => setData(fn), [])
+ const value = useMemo(() => ({ data, update }), [data, update])
  return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>
 }
 export function useAdminStore(){const context=useContext(StoreContext);if(!context)throw new Error('useAdminStore must be used inside AdminStore');return context}
