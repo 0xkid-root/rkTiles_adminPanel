@@ -15,6 +15,9 @@ import { ProductPhoto } from '@/components/admin/shared/product-photo';
 import { formatMoney } from '@/components/admin/shared/formatters';
 import { Modal } from '@/components/admin/admin-extras';
 import { AdminRefreshButton } from '@/components/admin/shared/AdminRefreshButton';
+import { ProductShareButton } from '@/components/admin/shared/product-share-button';
+import { ImageUploadField } from '@/components/admin/shared/image-upload-field';
+import { buildProductImages } from '@/services/uploads';
 
 interface ProductsViewProps {
   data: State;
@@ -31,6 +34,9 @@ export function ProductsView({ data }: ProductsViewProps) {
   const [editing, setEditing] = useState<Product | null | false>(false);
   const [selected, setSelected] = useState<Product | null>(null);
   const [modalError, setModalError] = useState('');
+  // Optional image upload state (ImageKit via POST /admin/image-upload, type=product).
+  const [uploadedImageUrl, setUploadedImageUrl] = useState<string | null>(null);
+  const [uploadingImage, setUploadingImage] = useState(false);
 
   // 1. Fetch categories for selector dropdown & category mapping.
   //    Separate key ['categories','options'] isolates this {id,name}[] shape from
@@ -62,11 +68,18 @@ export function ProductsView({ data }: ProductsViewProps) {
       const list = res?.data || [];
       return list.map((p: BackendProduct): Product => {
         const catId = typeof p.category === 'object' && p.category !== null ? p.category._id : (p.category || '');
+        // Raw backend images array (non-empty strings); primary = first, rest preserved on save.
+        const images = Array.isArray(p.images)
+          ? p.images.filter((u): u is string => typeof u === 'string' && u.trim() !== '').map((u) => u.trim())
+          : [];
         return {
           id: p._id,
           name: p.name,
           sku: p.SKU,
+          // Public storefront slug for share links (`/products/<slug>`); NOT admin id.
+          slug: typeof p.slug === 'string' ? p.slug : undefined,
           categoryId: catId,
+          images,
           size: p.size || '600 × 1200 mm',
           finish: p.finish || 'Polished',
           surface: p.surface || 'GVT',
@@ -74,7 +87,8 @@ export function ProductsView({ data }: ProductsViewProps) {
           price: p.price ?? 0,
           stock: p.stockQuantity ?? 0,
           threshold: p.lowStockThreshold ?? 20,
-          image: p.images && p.images.length > 0 ? p.images[0] : productImage(0),
+          // Primary image = first; full array kept so saving never drops extra images.
+          image: images.length > 0 ? images[0] : productImage(0),
           featured: p.isFeatured ?? false,
           published: p.isVisible ?? true,
           active: p.isActive ?? true,
@@ -175,9 +189,19 @@ export function ProductsView({ data }: ProductsViewProps) {
     );
   });
 
+  // Reset image-upload state whenever the modal target changes (open/close/switch).
+  React.useEffect(() => {
+    setUploadedImageUrl(null);
+    setUploadingImage(false);
+  }, [editing]);
+
   const save = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (saveMutation.isPending) return;
+    if (uploadingImage) {
+      setModalError('Please wait for the image upload to finish before saving.');
+      return;
+    }
     setModalError('');
 
     const f = new FormData(e.currentTarget);
@@ -191,7 +215,14 @@ export function ProductsView({ data }: ProductsViewProps) {
     const price = Number(f.get('price') || 0);
     const stockQuantity = Math.max(0, Number(f.get('stock') || 0));
     const lowStockThreshold = Number(f.get('threshold') || 0);
-    const image = String(f.get('image') || productImage(0));
+    // Build images: string[]. Uploaded image (data.url) takes priority over the
+    // manual URL; extra pre-existing images are preserved; never a plain string.
+    const images = buildProductImages({
+      uploadedUrl: uploadedImageUrl,
+      manualUrl: String(f.get('image') || ''),
+      fallbackUrl: productImage(0),
+      existingImages: editing ? (editing.images ?? []) : [],
+    });
     const isFeatured = f.get('featured') === 'on';
     const isVisible = f.get('published') === 'on';
     const isActive = f.get('active') === 'on';
@@ -211,7 +242,7 @@ export function ProductsView({ data }: ProductsViewProps) {
         price,
         stockQuantity,
         lowStockThreshold,
-        images: image ? [image] : [],
+        images,
         isFeatured,
         isVisible,
         isActive,
@@ -367,6 +398,7 @@ export function ProductsView({ data }: ProductsViewProps) {
                   </td>
                   <td>
                     <div style={{ display: 'flex', gap: '4px' }}>
+                      <ProductShareButton product={p} />
                       <button
                         className="icon-button"
                         aria-label={`Edit ${p.name}`}
@@ -502,9 +534,21 @@ export function ProductsView({ data }: ProductsViewProps) {
                 <input
                   name="image"
                   defaultValue={editing?.image || productImage(0)}
-                  disabled={saveMutation.isPending}
+                  disabled={saveMutation.isPending || uploadingImage}
                 />
               </label>
+              <ImageUploadField
+                key={editing ? `edit-${editing.id}` : 'create'}
+                type="product"
+                disabled={saveMutation.isPending}
+                onUploadedUrlChange={setUploadedImageUrl}
+                onUploadingChange={setUploadingImage}
+                helperText={
+                  uploadedImageUrl
+                    ? 'Uploaded image will be used and takes priority over the Product image URL above. Other existing images are kept.'
+                    : 'Optional. Drag & drop or browse. JPEG, PNG or WebP. Max 3 MB. An uploaded image takes priority over the URL above; other existing images are kept.'
+                }
+              />
               <div className="checkbox-row">
                 <label>
                   <input
@@ -544,8 +588,8 @@ export function ProductsView({ data }: ProductsViewProps) {
               >
                 Cancel
               </button>
-              <button className="primary-button" type="submit" disabled={saveMutation.isPending}>
-                {saveMutation.isPending ? 'Saving...' : 'Save product'}
+              <button className="primary-button" type="submit" disabled={saveMutation.isPending || uploadingImage}>
+                {saveMutation.isPending ? 'Saving...' : uploadingImage ? 'Uploading image...' : 'Save product'}
               </button>
             </div>
           </form>

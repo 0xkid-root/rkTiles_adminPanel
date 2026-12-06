@@ -13,6 +13,8 @@ import { StatusBadge } from '@/components/admin/shared/status-badge';
 import { formatDate } from '@/components/admin/shared/formatters';
 import { Modal } from '@/components/admin/admin-extras';
 import { AdminRefreshButton } from '@/components/admin/shared/AdminRefreshButton';
+import { ImageUploadField } from '@/components/admin/shared/image-upload-field';
+import { buildCategoryImage } from '@/services/uploads';
 
 interface CategoriesViewProps {
   data: State;
@@ -24,6 +26,9 @@ export function CategoriesView(_props: CategoriesViewProps) {
   const [query, setQuery] = useState('');
   const [editing, setEditing] = useState<Category | null | false>(false);
   const [modalError, setModalError] = useState('');
+  // Optional image upload state (ImageKit via POST /admin/image-upload, type=category).
+  const [uploadedImageUrl, setUploadedImageUrl] = useState<string | null>(null);
+  const [uploadingImage, setUploadingImage] = useState(false);
 
   // 1. React Query fetch with automatic caching, deduplication & zero infinite loops.
   //    Categories list uses its own key ['categories','list'] (full Category shape);
@@ -130,15 +135,31 @@ export function CategoriesView(_props: CategoriesViewProps) {
     `${c.name} ${c.description}`.toLowerCase().includes(query.toLowerCase())
   );
 
+  // Reset image-upload state whenever the modal target changes (open/close/switch).
+  React.useEffect(() => {
+    setUploadedImageUrl(null);
+    setUploadingImage(false);
+  }, [editing]);
+
   const save = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (saveMutation.isPending) return;
+    if (uploadingImage) {
+      setModalError('Please wait for the image upload to finish before saving.');
+      return;
+    }
     setModalError('');
 
     const form = new FormData(e.currentTarget);
     const name = String(form.get('name')).trim();
     const description = String(form.get('description'));
-    const image = String(form.get('image') || productImage(0));
+    // Preserve manual Image URL; an uploaded image (data.url) takes priority.
+    // When neither is provided, keep the existing optional-image fallback.
+    const image = buildCategoryImage(
+      uploadedImageUrl,
+      String(form.get('image') || ''),
+      productImage(0)
+    );
     const active = form.get('active') === 'on';
 
     saveMutation.mutate({
@@ -327,9 +348,21 @@ export function CategoriesView(_props: CategoriesViewProps) {
                 <input
                   name="image"
                   defaultValue={editing?.image || productImage(0)}
-                  disabled={saveMutation.isPending}
+                  disabled={saveMutation.isPending || uploadingImage}
                 />
               </label>
+              <ImageUploadField
+                key={editing ? `edit-${editing.id}` : 'create'}
+                type="category"
+                disabled={saveMutation.isPending}
+                onUploadedUrlChange={setUploadedImageUrl}
+                onUploadingChange={setUploadingImage}
+                helperText={
+                  uploadedImageUrl
+                    ? 'Uploaded image will be used and takes priority over the Image URL above.'
+                    : 'Optional. Drag & drop or browse. JPEG, PNG or WebP. Max 3 MB. An uploaded image takes priority over the Image URL above.'
+                }
+              />
               <label className="toggle-field">
                 <input
                   name="active"
@@ -349,8 +382,8 @@ export function CategoriesView(_props: CategoriesViewProps) {
               >
                 Cancel
               </button>
-              <button className="primary-button" type="submit" disabled={saveMutation.isPending}>
-                {saveMutation.isPending ? 'Saving...' : 'Save category'}
+              <button className="primary-button" type="submit" disabled={saveMutation.isPending || uploadingImage}>
+                {saveMutation.isPending ? 'Saving...' : uploadingImage ? 'Uploading image...' : 'Save category'}
               </button>
             </div>
           </form>
