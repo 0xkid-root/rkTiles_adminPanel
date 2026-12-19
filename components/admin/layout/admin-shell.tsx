@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
   ChevronDown,
@@ -16,12 +17,15 @@ import {
   MoreHorizontal,
   Package,
   Search,
+  ShoppingBag,
   Tag,
   UserRound,
   Users,
   Warehouse,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
+import { orderService } from '@/services/orders';
+import { ORDERS_QUERY_KEY } from '@/components/admin/orders/order-shared';
 
 export const ADMIN_MENU = [
   { name: 'Dashboard', path: '/admin/dashboard', icon: LayoutDashboard },
@@ -30,6 +34,7 @@ export const ADMIN_MENU = [
   { name: 'Inventory / Stock', path: '/admin/inventory', icon: Warehouse },
   { name: 'Dealers', path: '/admin/dealers', icon: Users },
   { name: 'Dealer Cart Activity', path: '/admin/dealer-cart-activity', icon: Activity },
+  { name: 'Orders', path: '/admin/orders', icon: ShoppingBag },
   { name: 'Website Content', path: '/admin/website-content', icon: Globe2 },
   { name: 'Admin Profile', path: '/admin/profile', icon: UserRound },
 ];
@@ -41,6 +46,7 @@ export const PAGE_TITLES: Record<string, string> = {
   inventory: 'Inventory / Stock',
   dealers: 'Dealers',
   'dealer-cart-activity': 'Dealer Cart Activity',
+  orders: 'Orders',
   'website-content': 'Website Content',
   profile: 'Admin Profile',
 };
@@ -58,6 +64,23 @@ export function AdminShell({ children, onLogout }: AdminShellProps) {
   const [profile, setProfile] = useState(false);
   const [search, setSearch] = useState('');
   const [loggingOut, setLoggingOut] = useState(false);
+
+  const confirmedOrdersCountQuery = useQuery({
+    queryKey: [...ORDERS_QUERY_KEY, 'badge', 'confirmed-count'],
+    queryFn: () => orderService.getOrders({ status: 'CONFIRMED', page: 1, limit: 1 }),
+    enabled: !!user,
+    select: (res) => res?.pagination?.total ?? 0,
+    staleTime: 30_000,
+  });
+  const confirmedOrdersCount = confirmedOrdersCountQuery.data ?? 0;
+
+  useEffect(() => {
+    // Refresh badge when admin navigates back to the Orders page.
+    if (path === '/admin/orders' || path.startsWith('/admin/orders/')) {
+      void confirmedOrdersCountQuery.refetch();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [path]);
 
   const routeKey = path.split('/')[2];
   const title = PAGE_TITLES[routeKey] || 'Dealer Profile';
@@ -103,6 +126,7 @@ export function AdminShell({ children, onLogout }: AdminShellProps) {
           {ADMIN_MENU.map((item) => {
             const Icon = item.icon;
             const active = path === item.path || path.startsWith(item.path + '/');
+            const showOrdersBadge = item.path === '/admin/orders' && confirmedOrdersCount > 0;
             return (
               <Link
                 key={item.path}
@@ -112,7 +136,32 @@ export function AdminShell({ children, onLogout }: AdminShellProps) {
                 title={collapsed ? item.name : undefined}
               >
                 <Icon size={18} />
-                <span>{item.name}</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                  {item.name}
+                  {showOrdersBadge && (
+                    <span
+                      aria-label={`${confirmedOrdersCount} confirmed orders awaiting processing`}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        minWidth: 18,
+                        height: 18,
+                        padding: '0 5px',
+                        borderRadius: 999,
+                        background: '#c85a3a',
+                        color: '#fff',
+                        fontSize: 10,
+                        fontWeight: 700,
+                        lineHeight: 1,
+                        letterSpacing: 0.2,
+                        flexShrink: 0,
+                      }}
+                    >
+                      {confirmedOrdersCount > 99 ? '99+' : confirmedOrdersCount}
+                    </span>
+                  )}
+                </span>
                 {active && <i />}
               </Link>
             );

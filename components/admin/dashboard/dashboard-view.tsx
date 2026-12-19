@@ -21,27 +21,26 @@ import { StatCard } from '@/components/admin/shared/stat-card';
 import { StatusBadge } from '@/components/admin/shared/status-badge';
 import { ProductPhoto } from '@/components/admin/shared/product-photo';
 import { DealerStatusBadge } from '@/components/admin/dealers/dealer-shared';
+import { formatDate, formatMoney } from '@/components/admin/shared/formatters';
 import { useAuth } from '@/lib/auth';
 import { ApiError } from '@/lib/http';
 import { dashboardService, type DashboardProduct } from '@/services/dashboard';
+import { inventoryService, type InventoryItem } from '@/services/inventory';
+import { orderService, type Order } from '@/services/orders';
+import { ORDERS_QUERY_KEY, orderDealerName, orderStatusLabel } from '@/components/admin/orders/order-shared';
 
 const DASHBOARD_QUERY_KEY = ['dashboard'] as const;
 const LOW_STOCK_LIMIT = 5;
+const OUT_OF_STOCK_LIMIT = 5;
 const RECENT_PRODUCTS_LIMIT = 4;
 const RECENT_DEALERS_LIMIT = 4;
+const RECENT_ORDERS_LIMIT = 5;
 
 const FALLBACK_IMAGE = '/placeholder.svg';
 
 function formatCount(value: number | null | undefined): string | number {
   if (value === null || value === undefined || Number.isNaN(value)) return '—';
   return value.toLocaleString('en-IN');
-}
-
-function formatDate(value: string | null | undefined, fallback = '—'): string {
-  if (!value) return fallback;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return fallback;
-  return date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
 function stockStatus(p: DashboardProduct): string {
@@ -83,6 +82,10 @@ export function DashboardView() {
     queryKey: [...DASHBOARD_QUERY_KEY, 'low-stock', LOW_STOCK_LIMIT],
     queryFn: () => dashboardService.getDashboardLowStock(LOW_STOCK_LIMIT),
   });
+  const outOfStockQuery = useQuery({
+    queryKey: ['inventory', 'out-of-stock', 'dashboard', OUT_OF_STOCK_LIMIT],
+    queryFn: () => inventoryService.getOutOfStock({ page: 1, limit: OUT_OF_STOCK_LIMIT }),
+  });
   const recentProductsQuery = useQuery({
     queryKey: [...DASHBOARD_QUERY_KEY, 'recent-products', RECENT_PRODUCTS_LIMIT],
     queryFn: () => dashboardService.getDashboardRecentProducts(RECENT_PRODUCTS_LIMIT),
@@ -95,12 +98,18 @@ export function DashboardView() {
     queryKey: [...DASHBOARD_QUERY_KEY, 'cart-summary'],
     queryFn: dashboardService.getDashboardCartSummary,
   });
+  const recentOrdersQuery = useQuery({
+    queryKey: [...ORDERS_QUERY_KEY, 'dashboard', 'recent', RECENT_ORDERS_LIMIT],
+    queryFn: () => orderService.getOrders({ page: 1, limit: RECENT_ORDERS_LIMIT }),
+  });
 
   const overview = overviewQuery.data?.data;
   const inventory = inventoryQuery.data?.data;
   const lowItems = lowStockQuery.data?.data ?? [];
+  const outOfStockItems = outOfStockQuery.data?.data ?? [];
   const recentProducts = recentProductsQuery.data?.data ?? [];
   const recentDealers = recentDealersQuery.data?.data ?? [];
+  const recentOrders = recentOrdersQuery.data?.data ?? [];
   const cart = cartQuery.data?.data;
 
   const products = overview?.products;
@@ -111,12 +120,12 @@ export function DashboardView() {
   const outOfStockCount = inventory?.outOfStockProducts ?? products?.outOfStock ?? 0;
 
   const anyError =
-    overviewQuery.error || inventoryQuery.error || lowStockQuery.error || recentProductsQuery.error ||
-    recentDealersQuery.error || cartQuery.error;
+    overviewQuery.error || inventoryQuery.error || lowStockQuery.error || outOfStockQuery.error ||
+    recentProductsQuery.error || recentDealersQuery.error || cartQuery.error || recentOrdersQuery.error;
 
   const refreshing =
-    overviewQuery.isFetching || inventoryQuery.isFetching || lowStockQuery.isFetching ||
-    recentProductsQuery.isFetching || recentDealersQuery.isFetching || cartQuery.isFetching;
+    overviewQuery.isFetching || inventoryQuery.isFetching || lowStockQuery.isFetching || outOfStockQuery.isFetching ||
+    recentProductsQuery.isFetching || recentDealersQuery.isFetching || cartQuery.isFetching || recentOrdersQuery.isFetching;
 
   const overviewLoading = overviewQuery.isLoading;
   const inventoryLoading = inventoryQuery.isLoading;
@@ -130,7 +139,11 @@ export function DashboardView() {
     []
   );
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey: DASHBOARD_QUERY_KEY });
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: DASHBOARD_QUERY_KEY });
+    void queryClient.invalidateQueries({ queryKey: [...ORDERS_QUERY_KEY] });
+    void queryClient.invalidateQueries({ queryKey: ['inventory'] });
+  };
 
   return (
     <>
@@ -255,32 +268,81 @@ export function DashboardView() {
               <h2>Low stock alerts</h2>
               <p>Products to replenish soon</p>
             </div>
-            <span className="alert-count">{formatCount(lowStockCount)} items</span>
+            <span className="alert-count">{formatCount(lowStockCount + outOfStockCount)} items</span>
           </div>
-          {lowStockQuery.isLoading ? (
-            <div className="empty-inline">Loading stock alerts…</div>
-          ) : lowStockQuery.isError ? (
+          {lowStockQuery.isLoading || outOfStockQuery.isLoading ? (
+            <div className="empty-inline">Loading stock alerts...</div>
+          ) : lowStockQuery.isError && outOfStockQuery.isError ? (
             <div className="empty-inline">Could not load stock alerts.</div>
-          ) : lowItems.length ? (
-            lowItems.map((p) => (
-              <div className="alert-row" key={p._id}>
-                <span className="alert-mark">
-                  <AlertTriangle size={15} />
-                </span>
-                <div className="alert-info">
-                  <strong>{p.name}</strong>
-                  <small>{p.SKU}</small>
-                </div>
-                <span className="alert-qty">
-                  {p.stockQuantity} <small>left</small>
-                </span>
-              </div>
-            ))
           ) : (
-            <div className="empty-inline">All products are above their stock thresholds.</div>
+            <>
+              <div style={{ marginBottom: 10 }}>
+                <div style={{ fontSize: 11, fontWeight: 700, color: '#9a6a1a', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.4 }}>
+                  Low stock ({formatCount(lowStockCount)})
+                </div>
+                {lowStockQuery.isError ? (
+                  <div className="empty-inline">Could not load low stock items.</div>
+                ) : lowItems.length ? (
+                  lowItems.map((p) => (
+                    <Link
+                      className="alert-row"
+                      key={p._id}
+                      href={`/admin/inventory?productId=${encodeURIComponent(p._id)}`}
+                      style={{ textDecoration: 'none', color: 'inherit' }}
+                      title="View in inventory"
+                    >
+                      <span className="alert-mark">
+                        <AlertTriangle size={15} />
+                      </span>
+                      <div className="alert-info">
+                        <strong>{p.name}</strong>
+                        <small>{p.SKU}</small>
+                      </div>
+                      <span className="alert-qty">
+                        {p.stockQuantity} <small>left</small>
+                      </span>
+                    </Link>
+                  ))
+                ) : (
+                  <div className="empty-inline">No low stock products.</div>
+                )}
+              </div>
+
+              <div style={{ borderTop: '1px solid #eceae5', paddingTop: 10 }}>
+                <div style={{ fontSize: 11, fontWeight: 700, color: '#b44a3a', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.4 }}>
+                  Out of stock ({formatCount(outOfStockCount)})
+                </div>
+                {outOfStockQuery.isError ? (
+                  <div className="empty-inline">Could not load out of stock items.</div>
+                ) : outOfStockItems.length ? (
+                  outOfStockItems.map((p) => (
+                    <Link
+                      className="alert-row"
+                      key={p._id}
+                      href={`/admin/inventory?productId=${encodeURIComponent(p._id)}`}
+                      style={{ textDecoration: 'none', color: 'inherit' }}
+                      title="View in inventory"
+                    >
+                      <span className="alert-mark" style={{ color: '#b44a3a' }}>
+                        <AlertTriangle size={15} />
+                      </span>
+                      <div className="alert-info">
+                        <strong>{p.name}</strong>
+                        <small>{p.SKU}</small>
+                      </div>
+                      <span className="alert-qty" style={{ color: '#b44a3a' }}>
+                        {p.stockQuantity} <small>left</small>
+                      </span>
+                    </Link>
+                  ))
+                ) : (
+                  <div className="empty-inline">No out of stock products.</div>
+                )}
+              </div>
+            </>
           )}
           <Link href="/admin/inventory" className="text-link alert-link">
-            Review stock <ArrowUpRight size={14} />
+            View inventory <ArrowUpRight size={14} />
           </Link>
         </section>
       </div>

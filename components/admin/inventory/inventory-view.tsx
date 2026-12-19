@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'next/navigation';
 import { AlertTriangle, History, Package, Search, SlidersHorizontal, Warehouse } from 'lucide-react';
 import { toast } from 'sonner';
 import { PageHeading } from '@/components/admin/layout/page-heading';
@@ -18,6 +19,8 @@ import {
 } from '@/services/inventory';
 
 const PAGE_SIZE = 20;
+
+type AdjustmentMode = Exclude<StockAdjustmentType, 'initial'>;
 
 function categoryName(item: InventoryItem) {
   if (item.category && typeof item.category === 'object') return item.category.name;
@@ -58,11 +61,14 @@ function actorName(record: StockHistoryRecord) {
 function typeLabel(type: StockAdjustmentType) {
   if (type === 'increase') return 'Increase';
   if (type === 'decrease') return 'Decrease';
-  return 'Set stock';
+  if (type === 'set') return 'Set stock';
+  return 'Initial';
 }
 
 export function InventoryView() {
   const queryClient = useQueryClient();
+  const searchParams = useSearchParams();
+  const productIdParam = (searchParams.get('productId') || '').trim();
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<'all' | 'low_stock' | 'out_of_stock'>('all');
@@ -70,7 +76,9 @@ export function InventoryView() {
   const [adjusting, setAdjusting] = useState<InventoryItem | null>(null);
   const [historyFor, setHistoryFor] = useState<InventoryItem | null>(null);
   const [historyPage, setHistoryPage] = useState(1);
-  const [mode, setMode] = useState<StockAdjustmentType>('increase');
+  const [autoOpenedHistory, setAutoOpenedHistory] = useState(false);
+  const highlightedProductId = productIdParam;
+  const [mode, setMode] = useState<AdjustmentMode>('increase');
   const [formError, setFormError] = useState('');
 
   useEffect(() => {
@@ -103,6 +111,16 @@ export function InventoryView() {
     queryFn: () => inventoryService.getHistory(historyFor!._id, { page: historyPage, limit: 10 }),
   });
 
+  useEffect(() => {
+    if (autoOpenedHistory || !highlightedProductId) return;
+    const match = rows.find((item) => item._id === highlightedProductId);
+    if (match) {
+      setHistoryPage(1);
+      setHistoryFor(match);
+      setAutoOpenedHistory(true);
+    }
+  }, [rows, highlightedProductId, autoOpenedHistory]);
+
   const adjustMutation = useMutation({
     mutationFn: async ({
       productId,
@@ -111,7 +129,7 @@ export function InventoryView() {
       reason,
     }: {
       productId: string;
-      adjustmentType: StockAdjustmentType;
+      adjustmentType: AdjustmentMode;
       quantity: number;
       reason: string;
     }) => {
@@ -248,7 +266,12 @@ export function InventoryView() {
 
       <section className="panel content-panel">
         <div className="list-toolbar">
-          <strong>Product stock levels</strong>
+          <div>
+            <strong>Product stock levels</strong>
+            {highlightedProductId && (
+              <div style={{ fontSize: 12, color: '#8a6a2a', marginTop: 4 }}>Showing inventory. The selected product is highlighted below (if on this page/filter).</div>
+            )}
+          </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <select
               value={status}
@@ -297,7 +320,7 @@ export function InventoryView() {
                 </tr>
               ) : (
                 rows.map((item) => (
-                  <tr key={item._id}>
+                  <tr key={item._id} style={item._id === highlightedProductId ? { background: '#fff8e8' } : undefined}>
                     <td>
                       <div className="product-cell">
                         <span>
@@ -377,7 +400,7 @@ export function InventoryView() {
               <select
                 name="type"
                 value={mode}
-                onChange={(event) => setMode(event.target.value as StockAdjustmentType)}
+                onChange={(event) => setMode(event.target.value as AdjustmentMode)}
               >
                 <option value="increase">Increase stock</option>
                 <option value="decrease">Decrease stock</option>
@@ -472,10 +495,7 @@ export function InventoryView() {
                         <td>{typeLabel(record.adjustmentType)}</td>
                         <td>
                           {record.previousQuantity} → {record.newQuantity}
-                          <small className="cell-sub">
-                            {record.newQuantity - record.previousQuantity > 0 ? '+' : ''}
-                            {record.newQuantity - record.previousQuantity}
-                          </small>
+                          <small className="cell-sub">{record.adjustmentQuantity}</small>
                         </td>
                         <td>
                           <b>{record.newQuantity}</b>

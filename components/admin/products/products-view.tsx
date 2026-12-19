@@ -213,6 +213,7 @@ export function ProductsView({ data }: ProductsViewProps) {
     const surface = String(f.get('surface'));
     const color = String(f.get('color'));
     const price = Number(f.get('price') || 0);
+    const isEditing = Boolean(editing && editing.id);
     const stockQuantity = Math.max(0, Number(f.get('stock') || 0));
     const lowStockThreshold = Number(f.get('threshold') || 0);
     // Build images: string[]. Uploaded image (data.url) takes priority over the
@@ -229,7 +230,7 @@ export function ProductsView({ data }: ProductsViewProps) {
     const description = String(f.get('description'));
 
     saveMutation.mutate({
-      isEditing: Boolean(editing && editing.id),
+      isEditing,
       id: editing ? editing.id : undefined,
       payload: {
         name,
@@ -240,7 +241,8 @@ export function ProductsView({ data }: ProductsViewProps) {
         surface,
         color,
         price,
-        stockQuantity,
+        // Initial stock is create-only; edits use the inventory adjust/set endpoints.
+        ...(isEditing ? {} : { stockQuantity }),
         lowStockThreshold,
         images,
         isFeatured,
@@ -516,6 +518,8 @@ export function ProductsView({ data }: ProductsViewProps) {
                   type="number"
                   min="0"
                   defaultValue={editing?.stock ?? 100}
+                  readOnly={Boolean(editing)}
+                  title={editing ? 'Update stock from the Inventory / Stock page' : undefined}
                   disabled={saveMutation.isPending}
                 />
               </label>
