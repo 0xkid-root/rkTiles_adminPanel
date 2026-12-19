@@ -58,7 +58,6 @@ export interface UpdateProductPayload {
   surface?: string;
   color?: string;
   price?: number;
-  stockQuantity?: number;
   lowStockThreshold?: number;
   isFeatured?: boolean;
   isActive?: boolean;

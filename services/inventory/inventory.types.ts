@@ -45,7 +45,7 @@ export interface InventorySummaryResponse {
   data: InventorySummary;
 }
 
-export type StockAdjustmentType = 'increase' | 'decrease' | 'set';
+export type StockAdjustmentType = 'increase' | 'decrease' | 'set' | 'initial';
 
 export interface StockHistoryActor {
   _id: string;
