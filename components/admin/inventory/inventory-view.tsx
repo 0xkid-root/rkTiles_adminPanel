@@ -111,16 +111,6 @@ export function InventoryView() {
     queryFn: () => inventoryService.getHistory(historyFor!._id, { page: historyPage, limit: 10 }),
   });
 
-  useEffect(() => {
-    if (autoOpenedHistory || !highlightedProductId) return;
-    const match = rows.find((item) => item._id === highlightedProductId);
-    if (match) {
-      setHistoryPage(1);
-      setHistoryFor(match);
-      setAutoOpenedHistory(true);
-    }
-  }, [rows, highlightedProductId, autoOpenedHistory]);
-
   const adjustMutation = useMutation({
     mutationFn: async ({
       productId,
@@ -158,6 +148,16 @@ export function InventoryView() {
   const rows = listQuery.data?.data || [];
   const pagination = listQuery.data?.pagination;
   const totalPages = pagination?.totalPages || 1;
+
+  useEffect(() => {
+    if (autoOpenedHistory || !highlightedProductId) return;
+    const match = rows.find((item) => item._id === highlightedProductId);
+    if (match) {
+      setHistoryPage(1);
+      setHistoryFor(match);
+      setAutoOpenedHistory(true);
+    }
+  }, [rows, highlightedProductId, autoOpenedHistory]);
   const healthy = summary
     ? Math.max(0, summary.totalProducts - summary.lowStockProducts - summary.outOfStockProducts)
     : 0;
