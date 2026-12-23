@@ -1,13 +1,13 @@
 'use client';
 
 import React, { useState, type FormEvent } from 'react';
-import { Pencil, Plus, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import type { Product, State } from '@/lib/admin/store';
+import type { Product, ProductVariant, State } from '@/lib/admin/store';
 import { productImage } from '@/lib/admin/store';
-import { productService, type BackendProduct } from '@/services/products';
-import { categoryService, type BackendCategory } from '@/services/categories';
+import { productService, type BackendProduct, type ProductVariantPayload } from '@/services/products';
+import { categoryService } from '@/services/categories';
 import { ApiError } from '@/lib/http';
 import { PageHeading } from '@/components/admin/layout/page-heading';
 import { StatusBadge } from '@/components/admin/shared/status-badge';
@@ -16,12 +16,86 @@ import { formatMoney } from '@/components/admin/shared/formatters';
 import { Modal } from '@/components/admin/admin-extras';
 import { AdminRefreshButton } from '@/components/admin/shared/AdminRefreshButton';
 import { ProductShareButton } from '@/components/admin/shared/product-share-button';
-import { ImageUploadField } from '@/components/admin/shared/image-upload-field';
-import { buildProductImages } from '@/services/uploads';
+import { ImageUploadField, type UploadedImageValue } from '@/components/admin/shared/image-upload-field';
+import { resolveProductImagePayload } from '@/services/uploads';
 
 interface ProductsViewProps {
   data: State;
   update: (fn: (s: State) => State) => void;
+}
+
+type VariantFormRow = {
+  key: string;
+  id?: string;
+  sku: string;
+  design: string;
+  price: string;
+  stockQuantity: string;
+  isActive: boolean;
+  isExisting: boolean;
+  originalStockQuantity: number;
+};
+
+function makeVariantRow(variant?: ProductVariant): VariantFormRow {
+  return {
+    key: variant?.id || `new-${Math.random().toString(36).slice(2, 10)}`,
+    id: variant?.id,
+    sku: variant?.sku || '',
+    design: variant?.design || '',
+    price: variant?.price === undefined || variant?.price === null ? '' : String(variant.price),
+    stockQuantity: String(variant?.stockQuantity ?? 0),
+    isActive: variant?.isActive ?? true,
+    isExisting: Boolean(variant?.id),
+    originalStockQuantity: variant?.stockQuantity ?? 0,
+  };
+}
+
+function mapBackendProduct(p: BackendProduct): Product {
+  const catId = typeof p.category === 'object' && p.category !== null ? p.category._id : (p.category || '');
+  const images = Array.isArray(p.images)
+    ? p.images.filter((u): u is string => typeof u === 'string' && u.trim() !== '').map((u) => u.trim())
+    : [];
+  const variants: ProductVariant[] = Array.isArray(p.variants)
+    ? p.variants.map((v) => ({
+        id: v._id,
+        sku: v.sku,
+        design: v.design,
+        price: v.price,
+        stockQuantity: v.stockQuantity ?? 0,
+        imageUrl: v.imageUrl || '',
+        isActive: v.isActive ?? true,
+      }))
+    : [];
+
+  return {
+    id: p._id,
+    name: p.name,
+    sku: p.SKU,
+    slug: typeof p.slug === 'string' ? p.slug : undefined,
+    categoryId: catId,
+    images,
+    size: p.size || '600 A- 1200 mm',
+    finish: p.finish || 'Polished',
+    surface: p.surface || 'GVT',
+    color: p.color || 'White',
+    manufacturer: p.manufacturer || '',
+    series: p.series || '',
+    weight: typeof p.weight === 'number' ? p.weight : undefined,
+    thickness: typeof p.thickness === 'number' ? p.thickness : undefined,
+    coverageArea: p.coverageArea || '',
+    piecesPerBox: typeof p.piecesPerBox === 'number' ? p.piecesPerBox : undefined,
+    price: p.price ?? 0,
+    stock: p.stockQuantity ?? 0,
+    threshold: p.lowStockThreshold ?? 20,
+    image: images.length > 0 ? images[0] : productImage(0),
+    variants,
+    hasVariants: variants.length > 0,
+    featured: p.isFeatured ?? false,
+    published: p.isVisible ?? true,
+    active: p.isActive ?? true,
+    description: p.description || '',
+    updated: p.updatedAt ? p.updatedAt.slice(0, 10) : new Date().toISOString().slice(0, 10),
+  };
 }
 
 export function ProductsView({ data }: ProductsViewProps) {
@@ -34,13 +108,10 @@ export function ProductsView({ data }: ProductsViewProps) {
   const [editing, setEditing] = useState<Product | null | false>(false);
   const [selected, setSelected] = useState<Product | null>(null);
   const [modalError, setModalError] = useState('');
-  // Optional image upload state (ImageKit via POST /admin/image-upload, type=product).
-  const [uploadedImageUrl, setUploadedImageUrl] = useState<string | null>(null);
+  const [uploadedImage, setUploadedImage] = useState<UploadedImageValue | null>(null);
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [variantRows, setVariantRows] = useState<VariantFormRow[]>([]);
 
-  // 1. Fetch categories for selector dropdown & category mapping.
-  //    Separate key ['categories','options'] isolates this {id,name}[] shape from
-  //    CategoriesView's ['categories','list']; both share the ['categories'] root.
   const {
     data: categories = [],
     isLoading: isCategoriesOptionsLoading,
@@ -58,48 +129,15 @@ export function ProductsView({ data }: ProductsViewProps) {
     },
   });
 
-  // 2. Fetch live products via React Query.
-  //    productService.getAll retrieves ALL pages (backend max 100/page) so nothing
-  //    is silently omitted past 100; filters below remain client-side and preserved.
   const { data: products = [], isLoading, isFetching, isError, error, refetch } = useQuery({
     queryKey: ['products'],
     queryFn: async () => {
       const res = await productService.getAll({ limit: 100 });
       const list = res?.data || [];
-      return list.map((p: BackendProduct): Product => {
-        const catId = typeof p.category === 'object' && p.category !== null ? p.category._id : (p.category || '');
-        // Raw backend images array (non-empty strings); primary = first, rest preserved on save.
-        const images = Array.isArray(p.images)
-          ? p.images.filter((u): u is string => typeof u === 'string' && u.trim() !== '').map((u) => u.trim())
-          : [];
-        return {
-          id: p._id,
-          name: p.name,
-          sku: p.SKU,
-          // Public storefront slug for share links (`/products/<slug>`); NOT admin id.
-          slug: typeof p.slug === 'string' ? p.slug : undefined,
-          categoryId: catId,
-          images,
-          size: p.size || '600 × 1200 mm',
-          finish: p.finish || 'Polished',
-          surface: p.surface || 'GVT',
-          color: p.color || 'White',
-          price: p.price ?? 0,
-          stock: p.stockQuantity ?? 0,
-          threshold: p.lowStockThreshold ?? 20,
-          // Primary image = first; full array kept so saving never drops extra images.
-          image: images.length > 0 ? images[0] : productImage(0),
-          featured: p.isFeatured ?? false,
-          published: p.isVisible ?? true,
-          active: p.isActive ?? true,
-          description: p.description || '',
-          updated: p.updatedAt ? p.updatedAt.slice(0, 10) : new Date().toISOString().slice(0, 10),
-        };
-      });
+      return list.map((p: BackendProduct): Product => mapBackendProduct(p));
     },
   });
 
-  // 3. Mutation: Create / Update product
   const saveMutation = useMutation({
     mutationFn: async ({
       isEditing,
@@ -116,7 +154,6 @@ export function ProductsView({ data }: ProductsViewProps) {
       return productService.create(payload);
     },
     onSuccess: (res, variables) => {
-      // Product mutations -> Products + Categories + Inventory + Dashboard.
       queryClient.invalidateQueries({ queryKey: ['products'] });
       queryClient.invalidateQueries({ queryKey: ['categories'] });
       queryClient.invalidateQueries({ queryKey: ['inventory'] });
@@ -133,11 +170,9 @@ export function ProductsView({ data }: ProductsViewProps) {
     },
   });
 
-  // 4. Mutation: Delete product
   const deleteMutation = useMutation({
     mutationFn: (id: string) => productService.delete(id),
     onSuccess: (res) => {
-      // Product mutations -> Products + Categories + Inventory + Dashboard.
       queryClient.invalidateQueries({ queryKey: ['products'] });
       queryClient.invalidateQueries({ queryKey: ['categories'] });
       queryClient.invalidateQueries({ queryKey: ['inventory'] });
@@ -149,12 +184,10 @@ export function ProductsView({ data }: ProductsViewProps) {
     },
   });
 
-  // 5. Mutation: Toggle publish (visibility)
   const toggleVisibilityMutation = useMutation({
     mutationFn: ({ id, isVisible }: { id: string; isVisible: boolean }) =>
       productService.updateVisibility(id, isVisible),
     onSuccess: (res) => {
-      // Product mutations -> Products + Categories + Inventory + Dashboard.
       queryClient.invalidateQueries({ queryKey: ['products'] });
       queryClient.invalidateQueries({ queryKey: ['categories'] });
       queryClient.invalidateQueries({ queryKey: ['inventory'] });
@@ -166,34 +199,58 @@ export function ProductsView({ data }: ProductsViewProps) {
     },
   });
 
-  // Use live data from backend (no dummy data fallback)
   const displayProducts = products;
   const displayCategories = categories;
-
   const categoryName = (id: string) =>
     displayCategories.find((c) => c.id === id)?.name || 'Uncategorized';
 
   const filtered = displayProducts.filter((p) => {
     const cat = categoryName(p.categoryId);
+    const effectiveStock = p.hasVariants
+      ? (p.variants || []).reduce((sum, v) => sum + (v.stockQuantity || 0), 0)
+      : p.stock;
     return (
       `${p.name} ${p.sku}`.toLowerCase().includes(query.toLowerCase()) &&
       (selectedCategory === 'All categories' || cat === selectedCategory) &&
-      (statusFilter === 'All availability' || (statusFilter === 'Available' ? p.stock > 0 : p.stock === 0)) &&
+      (statusFilter === 'All availability' || (statusFilter === 'Available' ? effectiveStock > 0 : effectiveStock === 0)) &&
       (stockFilter === 'All stock' ||
         (stockFilter === 'Low stock'
-          ? p.stock > 0 && p.stock <= p.threshold
+          ? effectiveStock > 0 && effectiveStock <= p.threshold
           : stockFilter === 'Out of stock'
-          ? p.stock === 0
-          : p.stock > p.threshold)) &&
+          ? effectiveStock === 0
+          : effectiveStock > p.threshold)) &&
       (visibilityFilter === 'All visibility' || (visibilityFilter === 'Published' ? p.published : !p.published))
     );
   });
 
-  // Reset image-upload state whenever the modal target changes (open/close/switch).
   React.useEffect(() => {
-    setUploadedImageUrl(null);
+    setUploadedImage(null);
     setUploadingImage(false);
+    setModalError('');
+    if (editing && editing.id) {
+      setVariantRows((editing.variants || []).map((v) => makeVariantRow(v)));
+    } else {
+      setVariantRows([]);
+    }
   }, [editing]);
+
+  const updateVariantRow = (key: string, patch: Partial<VariantFormRow>) => {
+    setVariantRows((rows) => rows.map((row) => (row.key === key ? { ...row, ...patch } : row)));
+  };
+
+  const removeVariantRow = (key: string) => {
+    const row = variantRows.find((r) => r.key === key);
+    if (!row) return;
+    if (variantRows.length === 1 && (Boolean(editing && editing.hasVariants) || variantRows.some((r) => r.isExisting))) {
+      const ok = window.confirm('Remove the last variant? This will make the product a normal product (no variants). Continue?');
+      if (!ok) return;
+    }
+    setVariantRows((rows) => rows.filter((r) => r.key !== key));
+  };
+
+  const addVariantRow = () => {
+    setVariantRows((rows) => [...rows, makeVariantRow()]);
+  };
 
   const save = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -216,40 +273,106 @@ export function ProductsView({ data }: ProductsViewProps) {
     const isEditing = Boolean(editing && editing.id);
     const stockQuantity = Math.max(0, Number(f.get('stock') || 0));
     const lowStockThreshold = Number(f.get('threshold') || 0);
-    // Build images: string[]. Uploaded image (data.url) takes priority over the
-    // manual URL; extra pre-existing images are preserved; never a plain string.
-    const images = buildProductImages({
-      uploadedUrl: uploadedImageUrl,
-      manualUrl: String(f.get('image') || ''),
-      fallbackUrl: productImage(0),
+    const defaultImage = productImage(0);
+    const initialManualImage = (editing ? editing.image : '') || defaultImage;
+    const manualImage = String(f.get('image') || '');
+    const imagePayload = resolveProductImagePayload({
+      isEditing,
+      uploadedImage,
+      manualImageUrl: manualImage,
+      initialImageUrl: initialManualImage,
+      fallbackUrl: defaultImage,
       existingImages: editing ? (editing.images ?? []) : [],
     });
+
     const isFeatured = f.get('featured') === 'on';
     const isVisible = f.get('published') === 'on';
     const isActive = f.get('active') === 'on';
     const description = String(f.get('description'));
 
+    let variantsPayload: ProductVariantPayload[] | undefined;
+    if (variantRows.length > 0) {
+      const seenSkus = new Set<string>();
+      const variants: ProductVariantPayload[] = [];
+
+      for (let i = 0; i < variantRows.length; i += 1) {
+        const row = variantRows[i];
+        const variantSku = row.sku.trim().toUpperCase();
+        const design = row.design.trim();
+        const rowLabel = design || variantSku || `#${i + 1}`;
+
+        if (!variantSku) {
+          setModalError(`Variant ${rowLabel}: SKU is required.`);
+          return;
+        }
+        if (!design) {
+          setModalError(`Variant ${variantSku || rowLabel}: design name is required.`);
+          return;
+        }
+        if (variantSku === sku) {
+          setModalError(`Variant ${variantSku}: SKU cannot be the same as the parent product SKU.`);
+          return;
+        }
+        if (seenSkus.has(variantSku)) {
+          setModalError(`Duplicate variant SKU: ${variantSku}.`);
+          return;
+        }
+        seenSkus.add(variantSku);
+
+        const priceRaw = row.price.trim();
+        const parsedPrice = priceRaw === '' ? undefined : Number(priceRaw);
+        if (parsedPrice !== undefined && (!Number.isFinite(parsedPrice) || parsedPrice < 0)) {
+          setModalError(`Variant ${variantSku}: price must be a valid number 0 or greater.`);
+          return;
+        }
+
+        const parsedStock = Number(row.stockQuantity);
+        if (!Number.isInteger(parsedStock) || parsedStock < 0) {
+          setModalError(`Variant ${variantSku}: stock must be a whole number 0 or greater.`);
+          return;
+        }
+
+        const variantPayload: ProductVariantPayload = {
+          ...(row.id ? { _id: row.id } : {}),
+          sku: variantSku,
+          design,
+          ...(parsedPrice !== undefined ? { price: parsedPrice } : {}),
+          stockQuantity: row.isExisting ? row.originalStockQuantity : Math.max(0, parsedStock),
+          isActive: row.isActive,
+        };
+
+        variants.push(variantPayload);
+      }
+
+      variantsPayload = variants;
+    } else if (editing && typeof editing === 'object' && editing.hasVariants) {
+      // User removed all rows from an existing variant product; send empty array intentionally.
+      variantsPayload = [];
+    }
+
+    const payload: any = {
+      name,
+      SKU: sku,
+      category,
+      size,
+      finish,
+      surface,
+      color,
+      price,
+      ...(isEditing ? {} : { stockQuantity: variantsPayload && variantsPayload.length > 0 ? 0 : stockQuantity }),
+      lowStockThreshold,
+      ...imagePayload,
+      isFeatured,
+      isVisible,
+      isActive,
+      description,
+      ...(variantsPayload !== undefined ? { variants: variantsPayload } : {}),
+    };
+
     saveMutation.mutate({
       isEditing,
       id: editing ? editing.id : undefined,
-      payload: {
-        name,
-        SKU: sku,
-        category,
-        size,
-        finish,
-        surface,
-        color,
-        price,
-        // Initial stock is create-only; edits use the inventory adjust/set endpoints.
-        ...(isEditing ? {} : { stockQuantity }),
-        lowStockThreshold,
-        images,
-        isFeatured,
-        isVisible,
-        isActive,
-        description,
-      },
+      payload,
     });
   };
 
@@ -348,7 +471,7 @@ export function ProductsView({ data }: ProductsViewProps) {
               <tr>
                 <th>PRODUCT</th>
                 <th>CATEGORY</th>
-                <th>SIZE · FINISH</th>
+                <th>SIZE A� FINISH</th>
                 <th>PRICE</th>
                 <th>STOCK</th>
                 <th>AVAILABILITY</th>
@@ -368,6 +491,9 @@ export function ProductsView({ data }: ProductsViewProps) {
                           {p.featured && <span className="featured-star">FEATURED</span>}
                         </strong>
                         <small>{p.sku}</small>
+                        {p.hasVariants ? (
+                          <small className="cell-sub">{p.variants?.length || 0} variant{(p.variants?.length || 0) === 1 ? '' : 's'}</small>
+                        ) : null}
                       </span>
                     </div>
                   </td>
@@ -375,16 +501,16 @@ export function ProductsView({ data }: ProductsViewProps) {
                   <td>
                     {p.size}
                     <small className="cell-sub">
-                      {p.finish} · {p.surface}
+                      {p.finish} A� {p.surface}
                     </small>
                   </td>
                   <td>{formatMoney(p.price)}</td>
                   <td>
-                    <strong>{p.stock}</strong>
-                    <small className="cell-sub">threshold {p.threshold}</small>
+                    <strong>{p.hasVariants ? `${p.variants?.reduce((sum, v) => sum + (v.stockQuantity || 0), 0) ?? p.stock}` : p.stock}</strong>
+                    <small className="cell-sub">{p.hasVariants ? 'variant total' : `threshold ${p.threshold}`}</small>
                   </td>
                   <td>
-                    <StatusBadge value={availability(p)} />
+                    <StatusBadge value={availability(p.hasVariants ? { ...p, stock: p.variants?.reduce((sum, v) => sum + (v.stockQuantity || 0), 0) ?? 0 } : p)} />
                   </td>
                   <td>
                     <button
@@ -509,6 +635,65 @@ export function ProductsView({ data }: ProductsViewProps) {
                 <textarea name="description" rows={2} defaultValue={editing?.description} disabled={saveMutation.isPending} />
               </label>
             </div>
+
+            <div className="form-section-title" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+              <span>PRODUCT VARIANTS (OPTIONAL)</span>
+              <button type="button" className="secondary-button compact" onClick={addVariantRow} disabled={saveMutation.isPending}>
+                <Plus size={14} /> Add variant
+              </button>
+            </div>
+            {variantRows.length === 0 ? (
+              <p style={{ marginTop: 0, marginBottom: 16, color: '#666', fontSize: 13 }}>
+                No variants. Leave this empty for a normal product. Add variants for products like different designs under the same parent.
+              </p>
+            ) : (
+              <div style={{ display: 'grid', gap: 12, marginBottom: 16 }}>
+                {variantRows.map((row, index) => (
+                  <div key={row.key} style={{ border: '1px solid #e5e7eb', borderRadius: 10, padding: 12, background: '#fafafa' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+                      <strong style={{ fontSize: 13 }}>Variant {index + 1}{row.isExisting ? ' (existing)' : ' (new)'}</strong>
+                      <button type="button" className="icon-button danger-icon" aria-label={`Remove variant ${index + 1}`} onClick={() => removeVariantRow(row.key)} disabled={saveMutation.isPending}>
+                        <X size={14} />
+                      </button>
+                    </div>
+                    <div className="form-grid">
+                      <label>
+                        Variant SKU
+                        <input value={row.sku} onChange={(e) => updateVariantRow(row.key, { sku: e.target.value })} placeholder="e.g. 6272-D" disabled={saveMutation.isPending} />
+                      </label>
+                      <label>
+                        Design name
+                        <input value={row.design} onChange={(e) => updateVariantRow(row.key, { design: e.target.value })} placeholder="e.g. DARK" disabled={saveMutation.isPending} />
+                      </label>
+                      <label>
+                        Price (optional)
+                        <input type="number" min="0" value={row.price} onChange={(e) => updateVariantRow(row.key, { price: e.target.value })} placeholder="Uses parent price if empty" disabled={saveMutation.isPending} />
+                      </label>
+                      <label>
+                        {row.isExisting ? 'Current stock (read-only)' : 'Initial stock'}
+                        <input
+                          type="number"
+                          min="0"
+                          value={row.stockQuantity}
+                          onChange={(e) => updateVariantRow(row.key, { stockQuantity: e.target.value })}
+                          disabled={saveMutation.isPending || row.isExisting}
+                          readOnly={row.isExisting}
+                          title={row.isExisting ? 'Use Inventory / Stock to change existing variant stock' : undefined}
+                        />
+                      </label>
+                      <label className="checkbox-row" style={{ alignItems: 'flex-end' }}>
+                        <span>
+                          <input type="checkbox" checked={row.isActive} onChange={(e) => updateVariantRow(row.key, { isActive: e.target.checked })} disabled={saveMutation.isPending} />{' '}
+                          Active
+                        </span>
+                      </label>
+                    </div>
+                    {row.isExisting && <small style={{ color: '#666' }}>Existing variant stock cannot be changed here. Use Inventory / Stock.</small>}
+                  </div>
+                ))}
+              </div>
+            )}
+
             <div className="form-section-title">INVENTORY & VISIBILITY</div>
             <div className="form-grid">
               <label>
@@ -518,8 +703,8 @@ export function ProductsView({ data }: ProductsViewProps) {
                   type="number"
                   min="0"
                   defaultValue={editing?.stock ?? 100}
-                  readOnly={Boolean(editing)}
-                  title={editing ? 'Update stock from the Inventory / Stock page' : undefined}
+                  readOnly={Boolean(editing) || variantRows.length > 0}
+                  title={editing ? 'Update stock from the Inventory / Stock page' : (variantRows.length > 0 ? 'Variant products use per-variant stock (parent stock is managed automatically)' : undefined)}
                   disabled={saveMutation.isPending}
                 />
               </label>
@@ -545,10 +730,10 @@ export function ProductsView({ data }: ProductsViewProps) {
                 key={editing ? `edit-${editing.id}` : 'create'}
                 type="product"
                 disabled={saveMutation.isPending}
-                onUploadedUrlChange={setUploadedImageUrl}
+                onUploadedImageChange={setUploadedImage}
                 onUploadingChange={setUploadingImage}
                 helperText={
-                  uploadedImageUrl
+                  uploadedImage
                     ? 'Uploaded image will be used and takes priority over the Product image URL above. Other existing images are kept.'
                     : 'Optional. Drag & drop or browse. JPEG, PNG or WebP. Max 3 MB. An uploaded image takes priority over the URL above; other existing images are kept.'
                 }
@@ -610,7 +795,8 @@ export function ProductsView({ data }: ProductsViewProps) {
             />
             <div className="detail-tags">
               <StatusBadge value={selected.published ? 'Published' : 'Unpublished'} />
-              <StatusBadge value={statusStock(selected)} />
+              <StatusBadge value={statusStock(selected.hasVariants ? { ...selected, stock: selected.variants?.reduce((sum, v) => sum + (v.stockQuantity || 0), 0) ?? 0 } : selected)} />
+              {selected.hasVariants && <StatusBadge value={`${selected.variants?.length || 0} variants`} />}
             </div>
             <div className="detail-sku">{selected.sku}</div>
             <p>{selected.description}</p>
@@ -634,12 +820,43 @@ export function ProductsView({ data }: ProductsViewProps) {
                 Price<strong>{formatMoney(selected.price)}</strong>
               </span>
               <span>
-                Stock<strong>{selected.stock} units</strong>
+                Stock<strong>{selected.hasVariants ? `${selected.variants?.reduce((sum, v) => sum + (v.stockQuantity || 0), 0) ?? 0} units (total)` : `${selected.stock} units`}</strong>
               </span>
               <span>
                 Low-stock threshold<strong>{selected.threshold} units</strong>
               </span>
             </div>
+
+            {selected.hasVariants && (
+              <div style={{ marginTop: 16 }}>
+                <div className="form-section-title">VARIANTS</div>
+                <div className="table-scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>DESIGN</th>
+                        <th>SKU</th>
+                        <th>PRICE</th>
+                        <th>STOCK</th>
+                        <th>STATUS</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(selected.variants || []).map((v) => (
+                        <tr key={v.id}>
+                          <td>{v.design}</td>
+                          <td>{v.sku}</td>
+                          <td>{v.price === undefined || v.price === null ? 'Uses base price' : formatMoney(v.price)}</td>
+                          <td>{v.stockQuantity}</td>
+                          <td><StatusBadge value={v.isActive ? 'Active' : 'Inactive'} /></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
             <div className="modal-actions">
               <button
                 className="secondary-button"

@@ -35,9 +35,11 @@ export const inventoryService = {
   /** Audit trail of stock changes for one product. */
   async getHistory(
     productId: string,
-    params?: Pick<InventoryQueryParams, 'page' | 'limit'>
+    params?: Pick<InventoryQueryParams, 'page' | 'limit'> & { variantId?: string }
   ): Promise<StockHistoryResponse> {
-    return httpClient.get<StockHistoryResponse>(`/admin/inventory/${productId}/history`, { params });
+    return httpClient.get<StockHistoryResponse>(`/admin/inventory/${productId}/history`, {
+      params: params as Record<string, string | number | boolean | undefined | null>,
+    });
   },
 
   /** Increase or decrease stock. Stock cannot go below zero. */

@@ -13,8 +13,8 @@ import { StatusBadge } from '@/components/admin/shared/status-badge';
 import { formatDate } from '@/components/admin/shared/formatters';
 import { Modal } from '@/components/admin/admin-extras';
 import { AdminRefreshButton } from '@/components/admin/shared/AdminRefreshButton';
-import { ImageUploadField } from '@/components/admin/shared/image-upload-field';
-import { buildCategoryImage } from '@/services/uploads';
+import { ImageUploadField, type UploadedImageValue } from '@/components/admin/shared/image-upload-field';
+import { resolveCategoryImagePayload } from '@/services/uploads';
 
 interface CategoriesViewProps {
   data: State;
@@ -27,7 +27,8 @@ export function CategoriesView(_props: CategoriesViewProps) {
   const [editing, setEditing] = useState<Category | null | false>(false);
   const [modalError, setModalError] = useState('');
   // Optional image upload state (ImageKit via POST /admin/image-upload, type=category).
-  const [uploadedImageUrl, setUploadedImageUrl] = useState<string | null>(null);
+  // Keep URL + fileId together; only set after a successful upload.
+  const [uploadedImage, setUploadedImage] = useState<UploadedImageValue | null>(null);
   const [uploadingImage, setUploadingImage] = useState(false);
 
   // 1. React Query fetch with automatic caching, deduplication & zero infinite loops.
@@ -137,7 +138,7 @@ export function CategoriesView(_props: CategoriesViewProps) {
 
   // Reset image-upload state whenever the modal target changes (open/close/switch).
   React.useEffect(() => {
-    setUploadedImageUrl(null);
+    setUploadedImage(null);
     setUploadingImage(false);
   }, [editing]);
 
@@ -153,13 +154,19 @@ export function CategoriesView(_props: CategoriesViewProps) {
     const form = new FormData(e.currentTarget);
     const name = String(form.get('name')).trim();
     const description = String(form.get('description'));
-    // Preserve manual Image URL; an uploaded image (data.url) takes priority.
-    // When neither is provided, keep the existing optional-image fallback.
-    const image = buildCategoryImage(
-      uploadedImageUrl,
-      String(form.get('image') || ''),
-      productImage(0)
-    );
+    const defaultImage = productImage(0);
+    // The manual field is prefilled with the current display image or the default placeholder.
+    // Do NOT send image back on an unchanged edit: preserves canonical stored URL + imageFileId.
+    const initialManualImage = (editing ? editing.image : '') || defaultImage;
+    const manualImage = String(form.get('image') || '');
+    const imagePayload = resolveCategoryImagePayload({
+      isEditing: Boolean(editing && editing.id),
+      uploadedImage,
+      manualImageUrl: manualImage,
+      initialImageUrl: initialManualImage,
+      fallbackUrl: defaultImage,
+    });
+
     const active = form.get('active') === 'on';
 
     saveMutation.mutate({
@@ -168,7 +175,7 @@ export function CategoriesView(_props: CategoriesViewProps) {
       payload: {
         name,
         description,
-        image,
+        ...imagePayload,
         isActive: active,
         isVisible: active,
       },
@@ -241,7 +248,17 @@ export function CategoriesView(_props: CategoriesViewProps) {
           {filteredList.map((c) => (
             <article className="category-card" key={c.id}>
               <div className="category-cover">
-                <img src={c.image} alt={c.name} />
+                <img
+                  src={c.image}
+                  alt={c.name}
+                  loading="lazy"
+                  onError={(e) => {
+                    const fallback = productImage(0);
+                    if (e.currentTarget.src === fallback) return;
+                    e.currentTarget.onerror = null;
+                    e.currentTarget.src = fallback;
+                  }}
+                />
                 <StatusBadge value={c.active ? 'Active' : 'Inactive'} />
                 <button
                   className="icon-button category-edit"
@@ -355,10 +372,10 @@ export function CategoriesView(_props: CategoriesViewProps) {
                 key={editing ? `edit-${editing.id}` : 'create'}
                 type="category"
                 disabled={saveMutation.isPending}
-                onUploadedUrlChange={setUploadedImageUrl}
+                onUploadedImageChange={setUploadedImage}
                 onUploadingChange={setUploadingImage}
                 helperText={
-                  uploadedImageUrl
+                  uploadedImage
                     ? 'Uploaded image will be used and takes priority over the Image URL above.'
                     : 'Optional. Drag & drop or browse. JPEG, PNG or WebP. Max 3 MB. An uploaded image takes priority over the Image URL above.'
                 }

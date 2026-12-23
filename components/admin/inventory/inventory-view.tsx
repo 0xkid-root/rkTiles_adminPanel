@@ -14,6 +14,7 @@ import { ApiError } from '@/lib/http';
 import {
   inventoryService,
   type InventoryItem,
+  type InventoryVariant,
   type StockAdjustmentType,
   type StockHistoryRecord,
 } from '@/services/inventory';
@@ -30,6 +31,12 @@ function categoryName(item: InventoryItem) {
 function stockLabel(item: InventoryItem) {
   if (item.isOutOfStock || item.stockQuantity <= 0) return 'Out of stock';
   if (item.isLowStock || item.stockQuantity <= item.lowStockThreshold) return 'Low stock';
+  return 'In stock';
+}
+
+function variantStockLabel(v: InventoryVariant) {
+  if (v.isOutOfStock || (v.stockQuantity ?? 0) <= 0) return 'Out of stock';
+  if (v.isLowStock) return 'Low stock';
   return 'In stock';
 }
 
@@ -76,10 +83,13 @@ export function InventoryView() {
   const [adjusting, setAdjusting] = useState<InventoryItem | null>(null);
   const [historyFor, setHistoryFor] = useState<InventoryItem | null>(null);
   const [historyPage, setHistoryPage] = useState(1);
+  const [historyVariantId, setHistoryVariantId] = useState<string>('');
   const [autoOpenedHistory, setAutoOpenedHistory] = useState(false);
   const highlightedProductId = productIdParam;
   const [mode, setMode] = useState<AdjustmentMode>('increase');
   const [formError, setFormError] = useState('');
+  const [selectedVariantId, setSelectedVariantId] = useState('');
+  const [expandedProductId, setExpandedProductId] = useState<string | null>(null);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -106,9 +116,14 @@ export function InventoryView() {
   });
 
   const historyQuery = useQuery({
-    queryKey: ['inventory', 'history', historyFor?._id, historyPage],
+    queryKey: ['inventory', 'history', historyFor?._id, historyPage, historyVariantId],
     enabled: Boolean(historyFor),
-    queryFn: () => inventoryService.getHistory(historyFor!._id, { page: historyPage, limit: 10 }),
+    queryFn: () =>
+      inventoryService.getHistory(historyFor!._id, {
+        page: historyPage,
+        limit: 10,
+        ...(historyVariantId ? { variantId: historyVariantId } : {}),
+      }),
   });
 
   const adjustMutation = useMutation({
@@ -116,25 +131,26 @@ export function InventoryView() {
       productId,
       adjustmentType,
       quantity,
-      reason,
+      variantId,
     }: {
       productId: string;
       adjustmentType: AdjustmentMode;
       quantity: number;
-      reason: string;
+      variantId?: string;
     }) => {
+      const reason = 'Stock adjustment';
       if (adjustmentType === 'set') {
-        return inventoryService.setStock(productId, { quantity, reason });
+        return inventoryService.setStock(productId, { quantity, reason, ...(variantId ? { variantId } : {}) });
       }
-      return inventoryService.adjustStock(productId, { adjustmentType, quantity, reason });
+      return inventoryService.adjustStock(productId, { adjustmentType, quantity, reason, ...(variantId ? { variantId } : {}) });
     },
     onSuccess: (res) => {
-      // Inventory mutations -> Inventory + Products + Dashboard.
       queryClient.invalidateQueries({ queryKey: ['inventory'] });
       queryClient.invalidateQueries({ queryKey: ['products'] });
       queryClient.invalidateQueries({ queryKey: ['dashboard'] });
       setAdjusting(null);
       setFormError('');
+      setSelectedVariantId('');
       toast.success(res?.message || 'Stock updated');
     },
     onError: (err: unknown) => {
@@ -154,22 +170,30 @@ export function InventoryView() {
     const match = rows.find((item) => item._id === highlightedProductId);
     if (match) {
       setHistoryPage(1);
+      setHistoryVariantId('');
       setHistoryFor(match);
       setAutoOpenedHistory(true);
     }
   }, [rows, highlightedProductId, autoOpenedHistory]);
+
   const healthy = summary
     ? Math.max(0, summary.totalProducts - summary.lowStockProducts - summary.outOfStockProducts)
     : 0;
 
-  const openAdjust = (item: InventoryItem) => {
+  const selectedVariant: InventoryVariant | null =
+    adjusting?.hasVariants ? (adjusting.variants || []).find((v) => v._id === selectedVariantId) || null : null;
+  const currentStock = adjusting?.hasVariants ? (selectedVariant?.stockQuantity ?? 0) : (adjusting?.stockQuantity ?? 0);
+
+  const openAdjust = (item: InventoryItem, variantId?: string) => {
     setMode('increase');
     setFormError('');
+    setSelectedVariantId(variantId || '');
     setAdjusting(item);
   };
 
-  const openHistory = (item: InventoryItem) => {
+  const openHistory = (item: InventoryItem, variantId?: string) => {
     setHistoryPage(1);
+    setHistoryVariantId(variantId || '');
     setHistoryFor(item);
   };
 
@@ -178,20 +202,20 @@ export function InventoryView() {
     if (!adjusting || adjustMutation.isPending) return;
     setFormError('');
 
+    if (adjusting.hasVariants && !selectedVariantId) {
+      setFormError('Please select a variant to adjust.');
+      return;
+    }
+
     const form = new FormData(event.currentTarget);
     const quantity = Number(form.get('quantity'));
-    const reason = String(form.get('reason') || '').trim();
 
     if (!Number.isInteger(quantity) || (mode === 'set' ? quantity < 0 : quantity < 1)) {
       setFormError(mode === 'set' ? 'Quantity must be a whole number of 0 or more.' : 'Quantity must be a whole number of 1 or more.');
       return;
     }
-    if (!reason) {
-      setFormError('A reason is required for every stock change.');
-      return;
-    }
-    if (mode === 'decrease' && quantity > adjusting.stockQuantity) {
-      setFormError(`Cannot decrease stock by ${quantity}. Current stock is only ${adjusting.stockQuantity}.`);
+    if (mode === 'decrease' && quantity > currentStock) {
+      setFormError(`Cannot decrease stock by ${quantity}. Current stock is only ${currentStock}.`);
       return;
     }
 
@@ -199,7 +223,7 @@ export function InventoryView() {
       productId: adjusting._id,
       adjustmentType: mode,
       quantity,
-      reason,
+      ...(adjusting.hasVariants ? { variantId: selectedVariantId } : {}),
     });
   };
 
@@ -312,7 +336,7 @@ export function InventoryView() {
             <tbody>
               {listQuery.isLoading ? (
                 <tr>
-                  <td colSpan={7}>Loading inventory…</td>
+                  <td colSpan={7}>Loading inventory...</td>
                 </tr>
               ) : rows.length === 0 ? (
                 <tr>
@@ -320,35 +344,82 @@ export function InventoryView() {
                 </tr>
               ) : (
                 rows.map((item) => (
-                  <tr key={item._id} style={item._id === highlightedProductId ? { background: '#fff8e8' } : undefined}>
-                    <td>
-                      <div className="product-cell">
-                        <span>
-                          <strong>{item.name}</strong>
-                          <small>{item.SKU}</small>
-                        </span>
-                      </div>
-                    </td>
-                    <td>{categoryName(item)}</td>
-                    <td>
-                      <b>{item.stockQuantity}</b> units
-                    </td>
-                    <td>{item.lowStockThreshold} units</td>
-                    <td>
-                      <StatusBadge value={stockLabel(item)} />
-                    </td>
-                    <td>{formatWhen(item.updatedAt)}</td>
-                    <td>
-                      <div className="row-actions">
-                        <button className="secondary-button compact" onClick={() => openHistory(item)}>
-                          <History size={14} /> History
-                        </button>
-                        <button className="secondary-button compact" onClick={() => openAdjust(item)}>
-                          Adjust
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
+                  <React.Fragment key={item._id}>
+                    <tr style={item._id === highlightedProductId ? { background: '#fff8e8' } : undefined}>
+                      <td>
+                        <div className="product-cell">
+                          <span>
+                            <strong>{item.name}</strong>
+                            <small>{item.SKU}</small>
+                            {item.hasVariants ? <small className="cell-sub">{item.variants?.length || 0} variants</small> : null}
+                          </span>
+                        </div>
+                      </td>
+                      <td>{categoryName(item)}</td>
+                      <td>
+                        <b>{item.stockQuantity}</b> units
+                        {item.hasVariants ? <small className="cell-sub">Total across variants</small> : null}
+                      </td>
+                      <td>{item.lowStockThreshold} units</td>
+                      <td>
+                        <StatusBadge value={stockLabel(item)} />
+                      </td>
+                      <td>{formatWhen(item.updatedAt)}</td>
+                      <td>
+                        <div className="row-actions">
+                          {item.hasVariants ? (
+                            <button className="secondary-button compact" onClick={() => setExpandedProductId((curr) => (curr === item._id ? null : item._id))}>
+                              {expandedProductId === item._id ? 'Hide variants' : 'Variants'}
+                            </button>
+                          ) : null}
+                          <button className="secondary-button compact" onClick={() => openHistory(item)}>
+                            <History size={14} /> History
+                          </button>
+                          <button className="secondary-button compact" onClick={() => openAdjust(item)}>
+                            Adjust
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                    {item.hasVariants && expandedProductId === item._id && (
+                      <tr>
+                        <td colSpan={7} style={{ background: '#fafafa' }}>
+                          <div style={{ padding: '8px 4px' }}>
+                            <strong style={{ fontSize: 13 }}>Variants</strong>
+                            <div className="table-scroll" style={{ marginTop: 8 }}>
+                              <table>
+                                <thead>
+                                  <tr>
+                                    <th>DESIGN</th>
+                                    <th>SKU</th>
+                                    <th>STOCK</th>
+                                    <th>STATUS</th>
+                                    <th />
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {(item.variants || []).map((v) => (
+                                    <tr key={v._id}>
+                                      <td>{v.design}</td>
+                                      <td>{v.sku}</td>
+                                      <td><b>{v.stockQuantity}</b></td>
+                                      <td><StatusBadge value={variantStockLabel(v)} /></td>
+                                      <td>
+                                        <div className="row-actions">
+                                          <button className="secondary-button compact" onClick={() => openHistory(item, v._id)}>History</button>
+                                          <button className="secondary-button compact" onClick={() => openAdjust(item, v._id)}>Adjust</button>
+                                        </div>
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </React.Fragment>
                 ))
               )}
             </tbody>
@@ -391,10 +462,31 @@ export function InventoryView() {
               <span>
                 <b>{adjusting.name}</b>
                 <small>
-                  {adjusting.SKU} · Current: {adjusting.stockQuantity}
+                  {adjusting.SKU} · {adjusting.hasVariants ? 'Select a variant to adjust' : `Current: ${adjusting.stockQuantity}`}
                 </small>
               </span>
             </div>
+
+            {adjusting.hasVariants && (
+              <label>
+                Variant
+                <select value={selectedVariantId} onChange={(e) => setSelectedVariantId(e.target.value)} disabled={adjustMutation.isPending}>
+                  <option value="">Select variant</option>
+                  {(adjusting.variants || []).map((v) => (
+                    <option key={v._id} value={v._id}>
+                      {v.design} ({v.sku}) — Stock: {v.stockQuantity}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            {adjusting.hasVariants && selectedVariant && (
+              <div style={{ fontSize: 13, color: '#444', background: '#f8f8f8', padding: '8px 10px', borderRadius: 8 }}>
+                <strong>{selectedVariant.design}</strong> ({selectedVariant.sku}) · Current stock: <strong>{selectedVariant.stockQuantity}</strong>
+              </div>
+            )}
+
             <label>
               Adjustment type
               <select
@@ -418,10 +510,6 @@ export function InventoryView() {
                 disabled={adjustMutation.isPending}
               />
             </label>
-            <label>
-              Reason / notes
-              <textarea name="reason" required rows={3} disabled={adjustMutation.isPending} />
-            </label>
             {formError && (
               <div className="form-error" role="alert">
                 {formError}
@@ -437,7 +525,7 @@ export function InventoryView() {
                 Cancel
               </button>
               <button className="primary-button" disabled={adjustMutation.isPending}>
-                {adjustMutation.isPending ? 'Saving…' : 'Apply adjustment'}
+                {adjustMutation.isPending ? 'Saving...' : 'Apply adjustment'}
               </button>
             </div>
           </form>
@@ -451,10 +539,29 @@ export function InventoryView() {
               <span>
                 <b>{historyFor.name}</b>
                 <small>
-                  {historyFor.SKU} · Current: {historyFor.stockQuantity}
+                  {historyFor.SKU} · {historyFor.hasVariants ? 'Variant product' : `Current: ${historyFor.stockQuantity}`}
                 </small>
               </span>
             </div>
+
+            {historyFor.hasVariants && (
+              <label>
+                Variant filter
+                <select
+                  value={historyVariantId}
+                  onChange={(e) => {
+                    setHistoryVariantId(e.target.value);
+                    setHistoryPage(1);
+                  }}
+                >
+                  <option value="">All variants</option>
+                  {(historyFor.variants || []).map((v) => (
+                    <option key={v._id} value={v._id}>{v.design} ({v.sku})</option>
+                  ))}
+                </select>
+              </label>
+            )}
+
             {historyQuery.isError && (
               <div className="form-error" role="alert" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <span style={{ flex: 1 }}>
@@ -472,6 +579,7 @@ export function InventoryView() {
                 <thead>
                   <tr>
                     <th>DATE</th>
+                    {historyFor.hasVariants ? <th>VARIANT</th> : null}
                     <th>TYPE</th>
                     <th>CHANGE</th>
                     <th>NEW QTY</th>
@@ -482,16 +590,17 @@ export function InventoryView() {
                 <tbody>
                   {historyQuery.isLoading ? (
                     <tr>
-                      <td colSpan={6}>Loading history…</td>
+                      <td colSpan={historyFor.hasVariants ? 7 : 6}>Loading history...</td>
                     </tr>
                   ) : (historyQuery.data?.data || []).length === 0 ? (
                     <tr>
-                      <td colSpan={6}>No stock adjustments recorded for this product.</td>
+                      <td colSpan={historyFor.hasVariants ? 7 : 6}>No stock adjustments recorded for this product.</td>
                     </tr>
                   ) : (
                     historyQuery.data!.data.map((record) => (
                       <tr key={record._id}>
                         <td>{formatWhenTime(record.createdAt)}</td>
+                        {historyFor.hasVariants ? <td>{record.variantDesign || record.variantSku || '—'}{record.variantSku ? <small className="cell-sub">{record.variantSku}</small> : null}</td> : null}
                         <td>{typeLabel(record.adjustmentType)}</td>
                         <td>
                           {record.previousQuantity} → {record.newQuantity}

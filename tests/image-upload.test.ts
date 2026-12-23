@@ -17,7 +17,10 @@ import {
   buildProductImages,
   formatFileSize,
   isAcceptedImageType,
+  resolveCategoryImagePayload,
+  resolveProductImagePayload,
   resolveUploadedOrManualImage,
+  resolveVariantImagePayload,
   validateImageFile,
 } from '../services/uploads/image-upload.utils.ts';
 
@@ -202,4 +205,237 @@ test('preserved entries trimmed + empties dropped', () => {
 
 test('empty optional image behavior: no upload + no manual + no fallback => empty array', () => {
   assert.deepEqual(buildProductImages({ manualUrl: '', fallbackUrl: '', existingImages: [] }), []);
+});
+
+// ---------- imageFileId / payload decision (product) ----------
+const FALLBACK = 'https://example.com/default-fallback.jpg';
+const TRANSFORMED_400 = 'https://ik.imagekit.io/demo/rk-tiles/products/rk-product-1.webp?tr=w-400,q-82,f-webp';
+const CANONICAL = 'https://ik.imagekit.io/demo/rk-tiles/products/rk-product-1.webp';
+const MANUAL = 'https://example.com/manual.jpg';
+
+test('product create sends imageFileId when a new image is uploaded', () => {
+  const payload = resolveProductImagePayload({
+    isEditing: false,
+    uploadedImage: { url: CANONICAL, fileId: 'file_123' },
+    manualImageUrl: '',
+    initialImageUrl: FALLBACK,
+    fallbackUrl: FALLBACK,
+    existingImages: [],
+  });
+  assert.deepEqual(payload, { images: [CANONICAL], imageFileId: 'file_123' });
+});
+
+test('product replacement sends the new imageFileId and preserves extra images', () => {
+  const payload = resolveProductImagePayload({
+    isEditing: true,
+    uploadedImage: { url: 'https://ik.imagekit.io/demo/rk-tiles/products/new.webp', fileId: 'file_new' },
+    manualImageUrl: TRANSFORMED_400,
+    initialImageUrl: TRANSFORMED_400,
+    fallbackUrl: FALLBACK,
+    existingImages: [TRANSFORMED_400, 'https://ik.imagekit.io/demo/rk-tiles/products/extra.webp'],
+  });
+  assert.equal(payload.imageFileId, 'file_new');
+  assert.deepEqual(payload.images, [
+    'https://ik.imagekit.io/demo/rk-tiles/products/new.webp',
+    'https://ik.imagekit.io/demo/rk-tiles/products/extra.webp',
+  ]);
+});
+
+test('product edit without image replacement preserves original (omits images/imageFileId)', () => {
+  const payload = resolveProductImagePayload({
+    isEditing: true,
+    uploadedImage: null,
+    manualImageUrl: TRANSFORMED_400,
+    initialImageUrl: TRANSFORMED_400,
+    fallbackUrl: FALLBACK,
+    existingImages: [TRANSFORMED_400],
+  });
+  assert.deepEqual(payload, {});
+});
+
+test('transformed listing URL cannot trigger false replacement on unchanged edit', () => {
+  // Simulates admin opening a product whose list API returned a transformed URL,
+  // then saving unrelated fields without touching the image.
+  const payload = resolveProductImagePayload({
+    isEditing: true,
+    uploadedImage: null,
+    manualImageUrl: TRANSFORMED_400, // form shows transformed URL
+    initialImageUrl: TRANSFORMED_400, // same value loaded into form
+    fallbackUrl: FALLBACK,
+    existingImages: [TRANSFORMED_400],
+  });
+  assert.equal('images' in payload, false);
+  assert.equal('imageFileId' in payload, false);
+});
+
+test('default fallback is not persisted as actual product image on create', () => {
+  const payload = resolveProductImagePayload({
+    isEditing: false,
+    uploadedImage: null,
+    manualImageUrl: FALLBACK,
+    initialImageUrl: FALLBACK,
+    fallbackUrl: FALLBACK,
+    existingImages: [],
+  });
+  assert.deepEqual(payload, {});
+});
+
+test('existing manual image URL continues working on create', () => {
+  const payload = resolveProductImagePayload({
+    isEditing: false,
+    uploadedImage: null,
+    manualImageUrl: MANUAL,
+    initialImageUrl: FALLBACK,
+    fallbackUrl: FALLBACK,
+    existingImages: [],
+  });
+  assert.deepEqual(payload, { images: [MANUAL] });
+  assert.equal('imageFileId' in payload, false);
+});
+
+test('existing manual image URL change on edit sends images but no imageFileId', () => {
+  const payload = resolveProductImagePayload({
+    isEditing: true,
+    uploadedImage: null,
+    manualImageUrl: MANUAL,
+    initialImageUrl: TRANSFORMED_400,
+    fallbackUrl: FALLBACK,
+    existingImages: [TRANSFORMED_400, 'https://ik.imagekit.io/demo/rk-tiles/products/extra.webp'],
+  });
+  assert.deepEqual(payload, { images: [MANUAL, 'https://ik.imagekit.io/demo/rk-tiles/products/extra.webp'] });
+  assert.equal('imageFileId' in payload, false);
+});
+
+test('failed/cleared upload leaves no uploaded image payload (existing image preserved by omit)', () => {
+  // Failed upload clears uploadedImage to null; unchanged edit should omit image fields.
+  const payload = resolveProductImagePayload({
+    isEditing: true,
+    uploadedImage: null,
+    manualImageUrl: CANONICAL,
+    initialImageUrl: CANONICAL,
+    fallbackUrl: FALLBACK,
+    existingImages: [CANONICAL],
+  });
+  assert.deepEqual(payload, {});
+});
+
+// ---------- imageFileId / payload decision (category) ----------
+test('category create sends imageFileId when a new image is uploaded', () => {
+  const payload = resolveCategoryImagePayload({
+    isEditing: false,
+    uploadedImage: { url: CANONICAL, fileId: 'cat_file_1' },
+    manualImageUrl: '',
+    initialImageUrl: FALLBACK,
+    fallbackUrl: FALLBACK,
+  });
+  assert.deepEqual(payload, { image: CANONICAL, imageFileId: 'cat_file_1' });
+});
+
+test('category replacement sends the new imageFileId', () => {
+  const payload = resolveCategoryImagePayload({
+    isEditing: true,
+    uploadedImage: { url: 'https://ik.imagekit.io/demo/rk-tiles/categories/new.webp', fileId: 'cat_file_new' },
+    manualImageUrl: CANONICAL,
+    initialImageUrl: CANONICAL,
+    fallbackUrl: FALLBACK,
+  });
+  assert.deepEqual(payload, {
+    image: 'https://ik.imagekit.io/demo/rk-tiles/categories/new.webp',
+    imageFileId: 'cat_file_new',
+  });
+});
+
+test('category edit without image replacement preserves original (omits image/imageFileId)', () => {
+  const payload = resolveCategoryImagePayload({
+    isEditing: true,
+    uploadedImage: null,
+    manualImageUrl: CANONICAL,
+    initialImageUrl: CANONICAL,
+    fallbackUrl: FALLBACK,
+  });
+  assert.deepEqual(payload, {});
+});
+
+test('default fallback is not persisted as actual category image on create', () => {
+  const payload = resolveCategoryImagePayload({
+    isEditing: false,
+    uploadedImage: null,
+    manualImageUrl: FALLBACK,
+    initialImageUrl: FALLBACK,
+    fallbackUrl: FALLBACK,
+  });
+  assert.deepEqual(payload, {});
+});
+
+test('existing manual category URL continues working on create', () => {
+  const payload = resolveCategoryImagePayload({
+    isEditing: false,
+    uploadedImage: null,
+    manualImageUrl: MANUAL,
+    initialImageUrl: FALLBACK,
+    fallbackUrl: FALLBACK,
+  });
+  assert.deepEqual(payload, { image: MANUAL });
+});
+
+// ---------- variant image payload ----------
+test('variant create: new upload sends imageUrl + imageFileId', () => {
+  const payload = resolveVariantImagePayload({
+    isEditing: false,
+    uploadedImage: { url: 'https://ik.example/v.webp', fileId: 'v_file_1' },
+    manualImageUrl: '',
+    initialImageUrl: '',
+  });
+  assert.deepEqual(payload, { imageUrl: 'https://ik.example/v.webp', imageFileId: 'v_file_1' });
+});
+
+test('variant create: manual URL without upload sends imageUrl only', () => {
+  const payload = resolveVariantImagePayload({
+    isEditing: false,
+    uploadedImage: null,
+    manualImageUrl: 'https://example.com/variant.jpg',
+    initialImageUrl: '',
+  });
+  assert.deepEqual(payload, { imageUrl: 'https://example.com/variant.jpg' });
+});
+
+test('variant edit: unchanged image omits fields (prevents false replacement)', () => {
+  const payload = resolveVariantImagePayload({
+    isEditing: true,
+    uploadedImage: null,
+    manualImageUrl: 'https://ik.example/transformed.webp?tr=w-400',
+    initialImageUrl: 'https://ik.example/transformed.webp?tr=w-400',
+  });
+  assert.deepEqual(payload, {});
+});
+
+test('variant edit: manual URL change sends imageUrl only', () => {
+  const payload = resolveVariantImagePayload({
+    isEditing: true,
+    uploadedImage: null,
+    manualImageUrl: 'https://example.com/new-variant.jpg',
+    initialImageUrl: 'https://ik.example/old.webp',
+  });
+  assert.deepEqual(payload, { imageUrl: 'https://example.com/new-variant.jpg' });
+});
+
+test('variant edit: cleared existing image sends empty imageUrl', () => {
+  const payload = resolveVariantImagePayload({
+    isEditing: true,
+    uploadedImage: null,
+    manualImageUrl: '',
+    initialImageUrl: 'https://ik.example/old.webp',
+    imageWasCleared: true,
+  });
+  assert.deepEqual(payload, { imageUrl: '' });
+});
+
+test('variant edit: new upload replaces image with fileId', () => {
+  const payload = resolveVariantImagePayload({
+    isEditing: true,
+    uploadedImage: { url: 'https://ik.example/new.webp', fileId: 'new_file' },
+    manualImageUrl: 'https://ik.example/old.webp',
+    initialImageUrl: 'https://ik.example/old.webp',
+  });
+  assert.deepEqual(payload, { imageUrl: 'https://ik.example/new.webp', imageFileId: 'new_file' });
 });
