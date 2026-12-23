@@ -11,13 +11,27 @@ import {
   validateImageFile,
 } from '@/services/uploads/image-upload.utils';
 
+export interface UploadedImageValue {
+  /** Public hosted URL returned by upload (data.url). */
+  url: string;
+  /** ImageKit fileId returned by upload (data.fileId). */
+  fileId: string;
+}
+
 export interface ImageUploadFieldProps {
   /** Backend upload context: `category` or `product`. */
   type: ImageUploadType;
   /** Disable interaction (e.g. while the form is saving). */
   disabled?: boolean;
+  /** Existing image URL to preview (edit mode). Does not count as a new upload. */
+  initialPreviewUrl?: string | null;
+  /**
+   * Called with the uploaded image (url + fileId) after a successful upload,
+   * or `null` when cleared/failed. Preferred over `onUploadedUrlChange`.
+   */
+  onUploadedImageChange?: (image: UploadedImageValue | null) => void;
   /** Called with the hosted URL (`data.url`) after a successful upload, or `null` when cleared/failed. */
-  onUploadedUrlChange: (url: string | null) => void;
+  onUploadedUrlChange?: (url: string | null) => void;
   /** Called with `true` while the upload request is in flight. */
   onUploadingChange?: (uploading: boolean) => void;
   /** Extra helper text shown under the dropzone. */
@@ -51,6 +65,8 @@ function getUploadErrorMessage(err: unknown): string {
 export function ImageUploadField({
   type,
   disabled = false,
+  initialPreviewUrl = null,
+  onUploadedImageChange,
   onUploadedUrlChange,
   onUploadingChange,
   helperText = DEFAULT_HELPER,
@@ -58,10 +74,12 @@ export function ImageUploadField({
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
   const [uploadedUrl, setUploadedUrl] = useState<string | null>(null);
+  const [uploadedFileId, setUploadedFileId] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [canRetry, setCanRetry] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
+  const [initialCleared, setInitialCleared] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const objectUrlRef = useRef<string | null>(null);
@@ -79,12 +97,24 @@ export function ImageUploadField({
     };
   }, []);
 
+  useEffect(() => {
+    setInitialCleared(false);
+  }, [initialPreviewUrl]);
+
   const revokeObjectUrl = useCallback(() => {
     if (objectUrlRef.current) {
       URL.revokeObjectURL(objectUrlRef.current);
       objectUrlRef.current = null;
     }
   }, []);
+
+  const emitUploadedImage = useCallback(
+    (image: UploadedImageValue | null) => {
+      onUploadedImageChange?.(image);
+      onUploadedUrlChange?.(image?.url ?? null);
+    },
+    [onUploadedImageChange, onUploadedUrlChange]
+  );
 
   const startUpload = useCallback(
     async (file: File) => {
@@ -96,17 +126,23 @@ export function ImageUploadField({
 
       try {
         const res = await imageUploadService.uploadImage(file, type);
-        const url = res?.data?.url;
+        const url = typeof res?.data?.url === 'string' ? res.data.url.trim() : '';
+        const fileId = typeof res?.data?.fileId === 'string' ? res.data.fileId.trim() : '';
         if (!url) {
           throw new Error('Upload succeeded but no image URL was returned. Please try again.');
         }
+        if (!fileId) {
+          throw new Error('Upload succeeded but no image fileId was returned. Please try again.');
+        }
         if (!mountedRef.current) return;
         setUploadedUrl(url);
-        onUploadedUrlChange(url);
+        setUploadedFileId(fileId);
+        emitUploadedImage({ url, fileId });
       } catch (err) {
         if (!mountedRef.current) return;
         setUploadedUrl(null);
-        onUploadedUrlChange(null);
+        setUploadedFileId(null);
+        emitUploadedImage(null);
         setError(getUploadErrorMessage(err));
         setCanRetry(true); // keep the selected file so the user can retry
       } finally {
@@ -116,7 +152,7 @@ export function ImageUploadField({
         }
       }
     },
-    [type, onUploadedUrlChange, onUploadingChange]
+    [type, emitUploadedImage, onUploadingChange]
   );
 
   const handleFile = useCallback(
@@ -135,12 +171,13 @@ export function ImageUploadField({
       setLocalPreviewUrl(objectUrl);
       setSelectedFile(file);
       setUploadedUrl(null);
-      onUploadedUrlChange(null); // clear any previous uploaded URL; new upload pending
+      setUploadedFileId(null);
+      emitUploadedImage(null); // clear any previous uploaded image; new upload pending
       setError(null);
       setCanRetry(false);
       void startUpload(file);
     },
-    [revokeObjectUrl, startUpload, onUploadedUrlChange]
+    [revokeObjectUrl, startUpload, emitUploadedImage]
   );
 
   const retryUpload = useCallback(() => {
@@ -152,11 +189,13 @@ export function ImageUploadField({
     setLocalPreviewUrl(null);
     setSelectedFile(null);
     setUploadedUrl(null);
-    onUploadedUrlChange(null);
+    setUploadedFileId(null);
+    setInitialCleared(true);
+    emitUploadedImage(null);
     setError(null);
     setCanRetry(false);
     if (fileInputRef.current) fileInputRef.current.value = '';
-  }, [revokeObjectUrl, onUploadedUrlChange]);
+  }, [revokeObjectUrl, emitUploadedImage]);
 
   const openFilePicker = useCallback(() => {
     if (disabled || uploading) return;
@@ -197,8 +236,11 @@ export function ImageUploadField({
     }
   };
 
-  const previewSrc = uploadedUrl || localPreviewUrl;
+  const effectiveInitialPreview = !initialCleared && !uploadedUrl && !localPreviewUrl ? (initialPreviewUrl || null) : null;
+  const previewSrc = uploadedUrl || localPreviewUrl || effectiveInitialPreview;
   const isDisabled = disabled || uploading;
+  const hasUploadedImage = Boolean(uploadedUrl && uploadedFileId);
+  const hasAnyPreview = Boolean(previewSrc);
 
   return (
     <div className="image-upload-field full-field">
@@ -256,17 +298,17 @@ export function ImageUploadField({
       </div>
 
       {/* Selected file + upload status */}
-      {selectedFile && (
+      {(selectedFile || hasAnyPreview) && (
         <div className="image-upload-meta" aria-live="polite">
-          <span className="image-upload-filename" title={selectedFile.name}>
-            {selectedFile.name} · {formatFileSize(selectedFile.size)}
+          <span className="image-upload-filename" title={selectedFile?.name || previewSrc || ''}>
+            {selectedFile ? `${selectedFile.name} · ${formatFileSize(selectedFile.size)}` : (hasUploadedImage ? 'Uploaded image' : 'Current image')}
           </span>
           {uploading && (
             <span className="image-upload-status">
               <Loader2 size={13} className="image-upload-spinner" aria-hidden="true" /> Uploading…
             </span>
           )}
-          {!uploading && uploadedUrl && (
+          {!uploading && hasUploadedImage && (
             <span className="image-upload-status image-upload-status-success">
               <CheckCircle size={13} aria-hidden="true" /> Uploaded
             </span>

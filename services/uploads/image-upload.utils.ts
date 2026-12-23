@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Pure helpers for image upload validation + form payload assembly.
  * Kept dependency-free so they can be unit tested in isolation.
  */
@@ -82,7 +82,7 @@ export function validateImageFile(file: UploadFileLike): string | null {
 /**
  * Build the multipart body for POST /api/v1/admin/image-upload.
  * Fields: `image` (the file) + `type` (`category` | `product`).
- * NOTE: never set Content-Type manually — the browser/`httpClient`
+ * NOTE: never set Content-Type manually â€” the browser/`httpClient`
  * adds `multipart/form-data` with the correct boundary.
  */
 export function buildImageUploadFormData(file: Blob & { name?: string }, type: ImageUploadType): FormData {
@@ -166,4 +166,181 @@ export function buildCategoryImage(
   fallbackUrl?: string | null
 ): string {
   return resolveUploadedOrManualImage(uploadedUrl, manualUrl, fallbackUrl);
+}
+
+export interface UploadedImageSelection {
+  url: string;
+  fileId: string;
+}
+
+export interface ResolveProductImagePayloadInput {
+  isEditing: boolean;
+  uploadedImage: UploadedImageSelection | null | undefined;
+  manualImageUrl: string | null | undefined;
+  initialImageUrl: string | null | undefined;
+  fallbackUrl: string;
+  existingImages?: readonly (string | null | undefined)[] | null;
+}
+
+export interface ResolvedProductImagePayload {
+  images?: string[];
+  imageFileId?: string;
+}
+
+/**
+ * Decide the product image payload.
+ * - New upload => send uploaded URL + fileId (and preserve extra existing images).
+ * - Create without upload => send a real manual URL only; never persist the fallback placeholder.
+ * - Edit without upload and unchanged manual URL => omit images/imageFileId to preserve
+ *   the canonical stored URL and backend-managed imageFileId (avoids false replacement).
+ * - Edit without upload but manual URL changed => send images, omit imageFileId.
+ */
+export function resolveProductImagePayload(
+  input: ResolveProductImagePayloadInput
+): ResolvedProductImagePayload {
+  const {
+    isEditing,
+    uploadedImage,
+    manualImageUrl,
+    initialImageUrl,
+    fallbackUrl,
+    existingImages,
+  } = input;
+
+  const uploadedUrl = (uploadedImage?.url ?? '').trim();
+  const uploadedFileId = (uploadedImage?.fileId ?? '').trim();
+  const manual = (manualImageUrl ?? '').trim();
+  const initial = (initialImageUrl ?? '').trim();
+  const fallback = (fallbackUrl ?? '').trim();
+  const manualChanged = manual !== initial;
+
+  if (uploadedUrl && uploadedFileId) {
+    return {
+      images: buildProductImages({
+        uploadedUrl,
+        manualUrl: manual,
+        fallbackUrl: fallback,
+        existingImages: existingImages ?? [],
+      }),
+      imageFileId: uploadedFileId,
+    };
+  }
+
+  if (!isEditing) {
+    const hasRealManualImage = manual !== '' && manual !== fallback;
+    if (!hasRealManualImage) return {};
+    return {
+      images: buildProductImages({
+        manualUrl: manual,
+        fallbackUrl: fallback,
+        existingImages: [],
+      }),
+    };
+  }
+
+  if (!manualChanged) return {};
+
+  const nextManual = manual === fallback ? '' : manual;
+  return {
+    images: buildProductImages({
+      manualUrl: nextManual,
+      fallbackUrl: '',
+      existingImages: existingImages ?? [],
+    }),
+  };
+}
+
+export interface ResolveCategoryImagePayloadInput {
+  isEditing: boolean;
+  uploadedImage: UploadedImageSelection | null | undefined;
+  manualImageUrl: string | null | undefined;
+  initialImageUrl: string | null | undefined;
+  fallbackUrl: string;
+}
+
+export interface ResolvedCategoryImagePayload {
+  image?: string;
+  imageFileId?: string;
+}
+
+/**
+ * Decide the category image payload.
+ * Same safety rules as products: unchanged edit omits image/imageFileId; new upload
+ * sends URL+fileId; placeholder is never persisted as a real image.
+ */
+export function resolveCategoryImagePayload(
+  input: ResolveCategoryImagePayloadInput
+): ResolvedCategoryImagePayload {
+  const { isEditing, uploadedImage, manualImageUrl, initialImageUrl, fallbackUrl } = input;
+
+  const uploadedUrl = (uploadedImage?.url ?? '').trim();
+  const uploadedFileId = (uploadedImage?.fileId ?? '').trim();
+  const manual = (manualImageUrl ?? '').trim();
+  const initial = (initialImageUrl ?? '').trim();
+  const fallback = (fallbackUrl ?? '').trim();
+  const manualChanged = manual !== initial;
+
+  if (uploadedUrl && uploadedFileId) {
+    return { image: uploadedUrl, imageFileId: uploadedFileId };
+  }
+
+  if (!isEditing) {
+    const hasRealManualImage = manual !== '' && manual !== fallback;
+    if (!hasRealManualImage) return {};
+    return { image: buildCategoryImage(null, manual, fallback) };
+  }
+
+  if (!manualChanged) return {};
+
+  const nextManual = manual === fallback ? '' : manual;
+  return { image: nextManual };
+}
+
+export interface ResolveVariantImagePayloadInput {
+  isEditing: boolean;
+  uploadedImage: UploadedImageSelection | null | undefined;
+  manualImageUrl: string | null | undefined;
+  initialImageUrl: string | null | undefined;
+  imageWasCleared?: boolean;
+}
+
+export interface ResolvedVariantImagePayload {
+  imageUrl?: string;
+  imageFileId?: string;
+}
+
+/**
+ * Decide variant image payload for product create/update.
+ * - New upload => send imageUrl + imageFileId.
+ * - Cleared existing image => send imageUrl '' (backend clears image/fileId).
+ * - Unchanged edit => omit image fields to avoid false replacement / stale fileId clearing.
+ * - Manual URL changed => send imageUrl only.
+ */
+export function resolveVariantImagePayload(
+  input: ResolveVariantImagePayloadInput
+): ResolvedVariantImagePayload {
+  const { isEditing, uploadedImage, manualImageUrl, initialImageUrl, imageWasCleared } = input;
+  const uploadedUrl = (uploadedImage?.url ?? '').trim();
+  const uploadedFileId = (uploadedImage?.fileId ?? '').trim();
+  const manual = (manualImageUrl ?? '').trim();
+  const initial = (initialImageUrl ?? '').trim();
+  const manualChanged = manual !== initial;
+
+  if (uploadedUrl && uploadedFileId) {
+    return { imageUrl: uploadedUrl, imageFileId: uploadedFileId };
+  }
+
+  if (imageWasCleared) {
+    // Explicit clear: only send when there was something to clear / user intended clear.
+    if (!isEditing) return {};
+    return { imageUrl: '' };
+  }
+
+  if (!isEditing) {
+    if (!manual) return {};
+    return { imageUrl: manual };
+  }
+
+  if (!manualChanged) return {};
+  return { imageUrl: manual };
 }

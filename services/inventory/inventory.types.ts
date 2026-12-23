@@ -4,6 +4,18 @@ export interface InventoryCategory {
   slug: string;
 }
 
+export interface InventoryVariant {
+  _id: string;
+  sku: string;
+  design: string;
+  price?: number;
+  stockQuantity: number;
+  imageUrl?: string;
+  isActive?: boolean;
+  isLowStock?: boolean;
+  isOutOfStock?: boolean;
+}
+
 export interface InventoryItem {
   _id: string;
   name: string;
@@ -16,6 +28,11 @@ export interface InventoryItem {
   price?: number;
   size?: string;
   updatedAt?: string;
+  hasVariants?: boolean;
+  totalVariantStock?: number;
+  hasOutOfStockVariant?: boolean;
+  hasLowStockVariant?: boolean;
+  variants?: InventoryVariant[];
 }
 
 export interface InventorySummary {
@@ -23,6 +40,7 @@ export interface InventorySummary {
   totalStockUnits: number;
   lowStockProducts: number;
   outOfStockProducts: number;
+  activeProducts?: number;
 }
 
 export interface InventoryPagination {
@@ -56,6 +74,9 @@ export interface StockHistoryActor {
 export interface StockHistoryRecord {
   _id: string;
   product: string;
+  variantId?: string | null;
+  variantSku?: string;
+  variantDesign?: string;
   adjustmentType: StockAdjustmentType;
   previousQuantity: number;
   adjustmentQuantity: number;
@@ -76,11 +97,13 @@ export interface AdjustStockPayload {
   adjustmentType: 'increase' | 'decrease';
   quantity: number;
   reason: string;
+  variantId?: string;
 }
 
 export interface SetStockPayload {
   quantity: number;
   reason: string;
+  variantId?: string;
 }
 
 export interface StockMutationResult {
@@ -90,7 +113,13 @@ export interface StockMutationResult {
     SKU: string;
     stockQuantity: number;
   };
-  historyRecord: StockHistoryRecord;
+  variant?: {
+    _id: string;
+    sku?: string;
+    design?: string;
+    stockQuantity: number;
+  } | null;
+  historyRecord: StockHistoryRecord | null;
 }
 
 export interface StockMutationResponse {
